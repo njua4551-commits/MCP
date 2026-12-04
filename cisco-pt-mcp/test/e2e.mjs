@@ -66,7 +66,7 @@ const json = (r) => JSON.parse(r.text);
 try {
 const tools = (await client.listTools()).tools.map(t => t.name);
 console.log("tools:", tools.join(", "));
-assert.equal(tools.length, 11);
+assert.equal(tools.length, 13);
 
 // 1) sin PT conectado: error claro y rápido
 let r = await call("pt_get_network");
@@ -87,6 +87,19 @@ assert.equal(net.deviceCount, 4); assert.equal(net.connectionCount, 2);
 assert.deepEqual([net.connections[0].from, net.connections[0].to], ["PC1", "SW1"]);
 console.log("✔ add_device / add_link / configure_pc / get_network:", net.deviceCount, "dispositivos,", net.connectionCount, "cables");
 
+// Nuevos lotes y revisiones.
+const rev=json(await call("pt_topology_summary")).revision;
+assert.equal(json(await call("pt_topology_summary",{known_revision:rev})).changed,false);
+const steps=[{kind:"device",name:"PC3",model:"PC-PT",x:500,y:200},{kind:"link",device1:"PC3",interface1:"FastEthernet0",device2:"SW1",interface2:"FastEthernet0/3",cable:"straight"},{kind:"pc",device:"PC3",ip:"192.168.1.30",mask:"255.255.255.0"}];
+assert.equal(json(await call("pt_apply_batch",{steps,dry_run:true})).dry_run,true);
+assert.equal(json(await call("pt_get_network")).deviceCount,4);
+assert.equal(json(await call("pt_apply_batch",{steps})).completed,3);
+assert.equal(json(await call("pt_apply_batch",{steps})).skipped,2);
+assert.equal(json(await call("pt_topology_summary",{known_revision:rev})).changed,true);
+const failed=await call("pt_apply_batch",{steps:[{kind:"device",name:"SW1",model:"PC-PT"},{kind:"device",name:"Never",model:"PC-PT"}]});
+assert.equal(failed.isError,true);assert.equal(json(failed).failed_index,0);
+assert.equal(json(await call("pt_get_network")).deviceCount,5);
+
 // 4) errores accionables
 r = await call("pt_add_device", { name: "X", model: "NoExiste", x: 1, y: 1 }); assert.ok(r.isError && /Modelo desconocido/.test(r.text));
 r = await call("pt_add_link", { device1:"PC1", interface1:"Nope", device2:"SW1", interface2:"FastEthernet0/3", cable:"straight" }); assert.ok(r.isError && /createLink falló/.test(r.text));
@@ -94,7 +107,7 @@ r = await call("pt_execute_js", { code: "throw new Error('boom')" }); assert.ok(
 console.log("✔ errores devueltos al modelo con mensaje útil");
 
 // 5) execute_js, cli, configure_ios
-assert.equal(json(await call("pt_execute_js", { code: "return ipc.network().getDeviceCount()" })), 4);
+assert.equal(json(await call("pt_execute_js", { code: "return ipc.network().getDeviceCount()" })), 5);
 r = await call("pt_ping", { source: "PC1", target: "192.168.1.20", wait_ms: 5000 }); assert.ok(!r.isError); assert.match(json(r).output, /OUT\(ping 192.168.1.20\)/); assert.equal(json(r).finished, true);
 r = await call("pt_run_show", { device: "SW1", command: "show mac address-table", wait_ms: 5000 }); assert.match(json(r).output, /show mac address-table/);
 r = await call("pt_configure_ios", { device: "SW1", commands: ["hostname S1", "", "vlan 10"] }); assert.equal(json(r).commandsSent, 2);

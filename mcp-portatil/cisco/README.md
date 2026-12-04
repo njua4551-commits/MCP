@@ -29,3 +29,14 @@ Importa la entrada generada en la configuración MCP de tu cliente y activa `cis
 - **Abrir ejemplos:** en **File → Open** selecciona [la topología CCNA sin configurar](topologia-ccna.pkt) o [la demo LAN, Wi-Fi e IoT](demo-video.pkt). Pide «lista los dispositivos» o «captura el lienzo con `pt_capture`».
 
 Si al cambiar de proyecto aparece `packetTracerConnected: false`, vuelve a abrir **Extensions → MCP Bridge** y reconecta. Si cambias `PT_MCP_PORT` o estableces `PT_MCP_TOKEN` en el cliente, usa el mismo puerto y token en la ventana del módulo.
+
+## Operaciones compactas
+- `pt_apply_batch`: hasta 40 operaciones ordenadas en un solo script de Packet Tracer; evita duplicar dispositivos y cables compatibles, verifica topología y devuelve avance parcial. IP enviada requiere validación aparte. `dry_run: true` únicamente lee el inventario y valida la forma de entrada; no ejecuta ni simula.
+- `pt_topology_summary`: cantidades y revisión SHA-256 del inventario visible. Envía `known_revision` para comparar. No incluye configuración IP/IOS ni enlaces no expuestos.
+- Si falla un lote, inspecciona la topología antes de repetir. No hay rollback automático.
+- Las herramientas anteriores se conservan. El kit portátil mantiene Wi-Fi y captura del lienzo.
+
+Ejemplo de argumentos del lote:
+```json
+{"steps":[{"kind":"device","name":"SW1","model":"2960-24TT"},{"kind":"device","name":"PC1","model":"PC-PT","x":250,"y":250},{"kind":"link","device1":"PC1","interface1":"FastEthernet0","device2":"SW1","interface2":"FastEthernet0/1","cable":"straight"},{"kind":"pc","device":"PC1","ip":"192.168.1.10","mask":"255.255.255.0"}]}
+```

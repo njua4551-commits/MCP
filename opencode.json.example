@@ -24,19 +24,11 @@
         "node",
         "C:/ruta/cisco-pt-mcp/dist/server.js"
       ],
-      "timeout": 10000,
+      "timeout": 120000,
       "environment": {
         "PT_MCP_PORT": "37101",
         "PT_MCP_TIMEOUT_MS": "62000"
       }
-    },
-    "cisco-packet-tracer-mcp": {
-      "type": "local",
-      "command": [
-        "C:/ruta/cisco-packet-tracer-mcp/.venv/Scripts/python.exe",
-        "C:/ruta/cisco-packet-tracer-mcp/server.py"
-      ],
-      "cwd": "C:/ruta/cisco-packet-tracer-mcp"
     },
     "playwright": {
       "type": "local",

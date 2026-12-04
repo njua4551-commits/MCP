@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -12,7 +13,7 @@ await bridge.start();
 const server = new McpServer({ name: "pt-mcp", version: "1.0.0" });
 
 const text = (v: unknown, isError = false) => ({
-  content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }],
+  content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v) }],
   isError,
 });
 const reply = (r: BridgeReply) => (r.ok ? text(r.result ?? { ok: true }) : text({ error: r.error }, true));
@@ -181,6 +182,44 @@ server.registerTool(
     return { content: [{ type: "image" as const, data: c.data, mimeType: "image/png" }] };
   },
 );
+
+
+const batchBody = "\nfunction device(n,name){for(var i=0;i<n.devices.length;i++)if(n.devices[i].name===name)return n.devices[i];return null;}\nfunction link(n,s){for(var i=0;i<n.connections.length;i++){var c=n.connections[i];if((c.from===s.device1&&c.fromPort===s.interface1&&c.to===s.device2&&c.toPort===s.interface2)||(c.to===s.device1&&c.toPort===s.interface1&&c.from===s.device2&&c.fromPort===s.interface2))return c;}return null;}\nvar n=snapshot(),results=[],completed=0,skipped=0;\nfor(var i=0;i<plan.length;i++){\n var s=plan[i],existing;\n try {\n  if(s.kind===\"device\"){\n   existing=device(n,s.name);\n   if(existing){if(existing.model!==s.model||(s.wifi===true&&existing.ports.indexOf(\"Wireless0\")<0))throw new Error(\"Dispositivo existente incompatible: \"+s.name);skipped++;results.push({index:i,status:\"existing\"});continue;}\n  }\n  if(s.kind===\"link\"){\n   existing=link(n,s);\n   if(existing){if(s.cable!==\"auto\"&&existing.cable!==cables[s.cable])throw new Error(\"Extremos existentes; tipo de cable distinto o no verificable\");skipped++;results.push({index:i,status:\"existing\"});continue;}\n  }\n  ops[i]();\n  if(s.kind!==\"pc\"){\n   n=snapshot();\n   if(s.kind===\"device\"){existing=device(n,s.name);if(!existing||existing.model!==s.model||(s.wifi===true&&existing.ports.indexOf(\"Wireless0\")<0))throw new Error(\"Dispositivo no confirmado\");}\n   else {existing=link(n,s);if(!existing)throw new Error(\"Extremos no confirmados\");if(s.cable!==\"auto\"&&existing.cable!==cables[s.cable])throw new Error(\"Tipo de cable no confirmado\");}\n  }\n  completed++;results.push({index:i,status:s.kind===\"pc\"?\"sent_unverified\":\"verified_topology\"});\n }catch(e){return {ok:false,completed:completed,skipped:skipped,failed_index:i,error:String(e),results:results,state:\"partial_or_unknown\"};}\n}\nreturn {ok:true,completed:completed,skipped:skipped,deviceCount:n.deviceCount,connectionCount:n.connectionCount,results:results};\n";
+const cableTypes = {straight:8100,cross:8101,roll:8102,fiber:8103,phone:8104,cable:8105,serial:8106,auto:8107,console:8108,wireless:8109,coaxial:8110};
+const deviceStep = z.object({ kind:z.literal("device"), name:z.string().min(1), model:z.string().min(1), x:z.number().default(100), y:z.number().default(100) });
+const linkStep = z.object({ kind:z.literal("link"), device1:z.string().min(1), interface1:z.string().min(1), device2:z.string().min(1), interface2:z.string().min(1), cable:z.enum(["straight","cross","roll","fiber","phone","cable","serial","auto","console","wireless","coaxial"]).default("auto") });
+const pcStep = z.object({ kind:z.literal("pc"), device:z.string().min(1), ip:z.string().optional(), mask:z.string().optional(), gateway:z.string().optional(), dns:z.string().optional(), dhcp:z.boolean().optional() });
+server.registerTool("pt_apply_batch", {
+ description:"Ejecuta hasta 40 pasos ordenados de dispositivos, cables e IP en un solo script PT. Verifica topología, omite existentes compatibles y detiene al primer fallo. IP enviada no equivale a IP verificada. dry_run solo lee inventario.",
+ inputSchema:{steps:z.array(z.discriminatedUnion("kind",[deviceStep,linkStep,pcStep])).min(1).max(40),dry_run:z.boolean().default(false)},
+}, async ({steps,dry_run})=>{
+ for(const s of steps) if(s.kind==="pc"&&(Boolean(s.ip)!==Boolean(s.mask)||(s.dhcp===true&&Boolean(s.ip)))) return text({ok:false,error:"IP y máscara juntas; no combinar IP estática con DHCP activo."},true);
+ if(dry_run){const r=await bridge.run(snip.getNetwork());return r.ok?text({ok:true,dry_run:true,steps:steps.length,inventory:r.result,note:"Sin cambios; no simula ejecución."}):reply(r);}
+ const ops=steps.map(s=>{
+  switch(s.kind){
+   case "device":return snip.addDevice(s.name,s.model,s.x,s.y);
+   case "link":return snip.addLink(s.device1,s.interface1,s.device2,s.interface2,s.cable);
+   case "pc":return snip.configurePc(s.device,s.ip,s.mask,s.gateway,s.dns,s.dhcp);
+  }
+ });
+ const code="var plan="+JSON.stringify(steps)+";var cables="+JSON.stringify(cableTypes)+";var ops=["+ops.map(s=>"function(){"+s+"}").join(",")+"];var snapshot=function(){"+snip.getNetwork()+"};"+batchBody;
+ const r=await bridge.run(code);
+ if(!r.ok)return text({ok:false,state:"unknown",error:r.error,next:"Inspecciona el estado antes de reintentar."},true);
+ const result=r.result as {ok?:boolean} | undefined;
+ return text(result,result?.ok!==true);
+});
+type NetworkSnapshot = {deviceCount:number;connectionCount:number;devices:{name:string;model:string;type:number;ports:string[]}[];connections:{from:string;fromPort:string;to:string;toPort:string;cable:unknown}[]};
+server.registerTool("pt_topology_summary",{
+ description:"Inventario fresco compacto: cantidades y revisión SHA-256 de dispositivos/puertos/cables visibles. known_revision indica cambios. No representa IP, IOS ni enlaces no expuestos.",
+ inputSchema:{known_revision:z.string().optional()},annotations:{readOnlyHint:true}
+},async({known_revision})=>{
+ const r=await bridge.run(snip.getNetwork());if(!r.ok)return reply(r);
+ const n=r.result as NetworkSnapshot;
+ const ds=n.devices.map(d=>JSON.stringify([d.name,d.model,d.type,[...d.ports].sort()])).sort();
+ const ls=n.connections.map(c=>JSON.stringify([[JSON.stringify([c.from,c.fromPort]),JSON.stringify([c.to,c.toPort])].sort(),c.cable])).sort();
+ const revision=createHash("sha256").update(JSON.stringify([ds,ls])).digest("hex");
+ return text({deviceCount:n.deviceCount,connectionCount:n.connectionCount,revision,changed:known_revision===undefined?null:known_revision!==revision});
+});
 
 await server.connect(new StdioServerTransport());
 console.error("[pt-mcp] servidor MCP listo (stdio)");

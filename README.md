@@ -10,7 +10,6 @@ para automatizar **VMware**, **Cisco Packet Tracer**, **Playwright** y una **VM 
 | `vmware-visual-mcp` | local (stdio) | Python | Localiza/enfoca la ventana de VMware Workstation, captura pantalla, mueve ratón y teclado del host. |
 | `windows-control-mcp` | remoto (HTTP) | Python | Corre dentro de Windows: PowerShell, archivos, portapapeles, capturas y control real del escritorio del invitado. |
 | `cisco-pt-mcp` | local (stdio) | TypeScript/Node | Controla Packet Tracer vía su API de scripting y un puente HTTP: crear topologías, configurar PCs/IOS, ping, capturas. |
-| `cisco-packet-tracer-mcp` | local (stdio) | Python | Alternativa basada en GUI + OCR: encuentra la ventana de Packet Tracer y opera por imagen. |
 | `playwright-mcp` | local (stdio) | Node (npm) | Navegador real vía CDP; solo se versiona la configuración (paquete oficial `@playwright/mcp`). |
 
 ## Estructura
@@ -19,9 +18,8 @@ para automatizar **VMware**, **Cisco Packet Tracer**, **Playwright** y una **VM 
 vmware-visual-mcp/        server.py + requirements.txt
 windows-control-mcp/         server.py + deploy.py + requirements.txt
 cisco-pt-mcp/             src/ (TS) + dist/ (JS compilado) + pt-extension/
-cisco-packet-tracer-mcp/  server.py + src/cisco_pt/ + tests/
 playwright-mcp/           README + package.json (config del paquete oficial)
-opencode.json.example     Configuración de los 5 MCP para OpenCode
+opencode.json.example     Configuración de los 4 MCP para OpenCode
 ```
 
 ## Requisitos
