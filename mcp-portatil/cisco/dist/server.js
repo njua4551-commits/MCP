@@ -1,5 +1,15 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+function savedCapture(data) {
+  const dir = mkdtempSync(join(tmpdir(), "pt-evidence-"));
+  const path = join(dir, "topology.png");
+  writeFileSync(path, Buffer.from(data, "base64"), { mode: 0o600 });
+  return text({ saved: path, format: "png" });
+}
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -117,16 +127,18 @@ server.registerTool("pt_ping", {
 }, async ({ source, target, wait_ms }) => reply(await runCli(source, `ping ${target}`, wait_ms)));
 server.registerTool("pt_capture", {
     title: "Captura de pantalla de Packet Tracer",
+    inputSchema: { save_only: z.boolean().default(false) },
     description: "Devuelve un PNG del lienzo lógico directamente desde Packet Tracer. En Windows puede recurrir a capturar la ventana.",
     annotations: { readOnlyHint: true },
-}, async () => {
+}, async ({ save_only }) => {
     const canvas = await bridge.run(snip.captureCanvas());
     if (canvas.ok && typeof canvas.result === "string" && canvas.result.startsWith("iVBORw0KGgo"))
-        return { content: [{ type: "image", data: canvas.result, mimeType: "image/png" }] };
+        return save_only ? savedCapture(canvas.result) : { content: [{ type: "image", data: canvas.result, mimeType: "image/png" }] };
     if (process.platform !== "win32") return text({ error: canvas.error || "El lienzo de Packet Tracer no devolvió un PNG." }, true);
     const c = await captureWindow();
     if (!c.ok)
         return text({ error: c.error }, true);
+    if (save_only) return savedCapture(c.data);
     return { content: [{ type: "image", data: c.data, mimeType: "image/png" }] };
 });
 

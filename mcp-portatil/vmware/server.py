@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 VMRUN = os.environ.get("VMRUN", "vmrun")
@@ -149,7 +150,7 @@ def call_tool(name, args):
 
     if name == "vm_list":
         vms = list_vms()
-        return json.dumps(vms, ensure_ascii=False), False
+        return json.dumps(vms, ensure_ascii=False, separators=(",", ":")), False
 
     if name == "vm_state":
         vmx = find_vmx(vm)
@@ -178,9 +179,9 @@ def call_tool(name, args):
         if not vmx:
             return f"VM no encontrada: {vm}", True
         os.makedirs(SCREENSHOT_DIR, exist_ok=True)
-        png = os.path.join(SCREENSHOT_DIR, Path(vmx).stem + ".png")
+        png = os.path.join(SCREENSHOT_DIR, Path(vmx).stem + "-" + uuid.uuid4().hex + ".png")
         ok, out = vmrun_guest("captureScreen", vmx, png)
-        if ok and os.path.isfile(png):
+        if ok and os.path.isfile(png) and os.path.getsize(png) > 8:
             return f"Screenshot guardado: {png}", False
         return f"error capturando pantalla: {out}", True
 
@@ -193,6 +194,12 @@ def call_tool(name, args):
             return f"VM no encontrada: {vm}", True
         cmd = args.get("cmd", "")
         ok, out = vmrun_guest("runProgramInGuest", vmx, r"C:\Windows\System32\cmd.exe", "/d", "/c", cmd, timeout=300)
+        if len(out) > 4000:
+            folder = Path(SCREENSHOT_DIR)
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / (uuid.uuid4().hex + ".txt")
+            path.write_text(out, encoding="utf-8")
+            out = out[:4000] + f"\nSalida completa local: {path}"
         return (out if ok else f"error: {out}"), not ok
 
     return f"herramienta desconocida: {name}", True

@@ -1,5 +1,15 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+function savedCapture(data: string) {
+  const dir = mkdtempSync(join(tmpdir(), "pt-evidence-"));
+  const path = join(dir, "topology.png");
+  writeFileSync(path, Buffer.from(data, "base64"), { mode: 0o600 });
+  return text({ saved: path, format: "png" });
+}
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -173,12 +183,14 @@ server.registerTool(
   "pt_capture",
   {
     title: "Captura de pantalla de Packet Tracer",
+    inputSchema: { save_only: z.boolean().default(false) },
     description: "Devuelve una imagen PNG de la ventana de Packet Tracer (sólo Windows). Útil para que el modelo VEA la topología.",
     annotations: { readOnlyHint: true },
   },
-  async () => {
+  async ({ save_only }) => {
     const c = await captureWindow();
     if (!c.ok) return text({ error: c.error }, true);
+    if (save_only) return savedCapture(c.data);
     return { content: [{ type: "image" as const, data: c.data, mimeType: "image/png" }] };
   },
 );

@@ -73,7 +73,9 @@ for (var i = 0; i < net.getDeviceCount(); i++) {
   var d = net.getDeviceAt(i), ports = [];
   for (var k = 0; k < d.getPortCount(); k++) {
     var p = d.getPortAt(k); if (!p) continue;
-    portOwner[p.getName()] = d.getName();
+    var key = p.getName();
+    if (Object.prototype.hasOwnProperty.call(portOwner, key) && portOwner[key] !== d.getName()) portOwner[key] = null;
+    else portOwner[key] = d.getName();
     ports.push(p.getName());
   }
   devices.push({ name: d.getName(), model: d.getModel(), type: d.getType(), ports: ports });
@@ -81,8 +83,8 @@ for (var i = 0; i < net.getDeviceCount(); i++) {
 for (var l = 0; l < net.getLinkCount(); l++) {
   var lk = net.getLinkAt(l), a = lk.getPort1(), b = lk.getPort2();
   connections.push({
-    from: ownerOf(a) || portOwner[a.getName()], fromPort: a.getName(),
-    to: ownerOf(b) || portOwner[b.getName()], toPort: b.getName(),
+    from: ownerOf(a) || portOwner[a.getName()] || null, fromPort: a.getName(),
+    to: ownerOf(b) || portOwner[b.getName()] || null, toPort: b.getName(),
     cable: lk.getConnectionType()
   });
 }

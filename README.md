@@ -88,3 +88,6 @@ Ejemplo mínimo:
 ## Licencia
 
 MIT.
+
+## Eficiencia de tokens
+Usa únicamente los MCP necesarios para cada tarea. Para Cisco, usa lotes y resúmenes; para Windows, PowerShell con salidas acotadas y `save_evidence` + `generate_manual` con la misma sesión. Para Playwright y otros MCP desde terminal, el kit admite `list-names` y `call-compact`. Las capturas originales se guardan localmente; envía imágenes solo cuando necesites interpretarlas. No confundas evidencia con verificación funcional. No se han medido tokens ni validado integraciones reales tras estos cambios.

@@ -59,3 +59,11 @@ Para otra URL o HTTPS, configura **en el entorno del servidor** `MCP_GUEST_URL` 
 Con un `.pkt` vacío y el bridge conectado, ejecuta `node cisco/probar-lan.mjs` desde el kit. Crea 6 PC y 2 impresoras conectados a un switch, lee de vuelta las 8 conexiones y comprueba el ping de PC1 a PC2. Si ya hay dispositivos, solo verifica si coinciden con esa LAN.
 
 Para la segunda escena, pide a la IA: «Añade un AccessPoint-PT conectado a SW1 y 4 Laptop-PT con `wifi: true`. Configúralos en Wireless0 con IP libres de la misma subred y comprueba ping desde cada portátil a PC1». Para la tercera: «Amplía la topología con un HomeRouter-PT-AC, una luz (Light), un ventilador (Fan) y una puerta (Door); verifica su asociación y conectividad antes de dar la práctica por hecha». La interpretación de la guía PDF o su imagen depende del cliente de IA.
+
+## Salidas compactas desde terminal
+```sh
+mcp-ia list-names playwright
+mcp-ia call-compact playwright browser_navigate '{"url":"https://example.com"}'
+mcp-ia call-compact cisco-pt-mcp pt_get_network
+```
+`list-names` muestra únicamente nombres. `call-compact` guarda el resultado completo en un directorio temporal privado, extrae las imágenes a archivos y devuelve hasta 4000 caracteres de texto en total, rutas y avisos de truncamiento. Los comandos anteriores `list` y `call` siguen intactos. Este modo funciona al invocar desde terminal, no modifica respuestas del protocolo MCP directo. Protege y elimina manualmente los resultados temporales cuando termines; pueden contener información sensible. Para Playwright usa cliente persistente para mantener sesión. Selecciona únicamente servidores necesarios al generar configuración. En VMware, las capturas ya no se sobrescriben y las salidas extensas de vm_run_cmd se conservan localmente.

@@ -18,6 +18,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import io
+import threading
+import uuid
 import time
 from datetime import datetime
 from pathlib import Path
@@ -45,7 +48,7 @@ POWERSHELL = Path(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
 PORT = 8765
 HOST = "0.0.0.0"
 
-pyautogui.FAILSAFE = False
+pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.15
 
 user32 = ctypes.windll.user32
@@ -168,7 +171,7 @@ def _usable(directory: Path) -> bool:
     """Comprueba que se puede crear y borrar un archivo en la carpeta."""
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        probe = directory / ".write-test"
+        probe = directory / (".write-test-" + uuid.uuid4().hex)
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
         return True
@@ -181,7 +184,16 @@ def _evidence_dir() -> Path:
     return SHARED_EVIDENCE if _usable(SHARED_EVIDENCE) else LOCAL_EVIDENCE
 
 
-def _run_process(args, timeout: int, cwd: str | None = None) -> str:
+def _run_process(args, timeout: int, cwd: str | None = None, max_chars: int = 4000) -> str:
+    max_chars = max(256, min(int(max_chars), 30000))
+    def summarize(output):
+        if len(output) <= max_chars:
+            return output
+        folder = BASE / "command-results"
+        folder.mkdir(exist_ok=True)
+        path = folder / (uuid.uuid4().hex + ".txt")
+        path.write_text(output, encoding="utf-8")
+        return _truncate(output, max_chars) + f"\nSalida completa local: {path}"
     try:
         result = subprocess.run(
             args,
@@ -194,16 +206,17 @@ def _run_process(args, timeout: int, cwd: str | None = None) -> str:
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except subprocess.TimeoutExpired as exc:
-        partial = (exc.stdout or "") + (exc.stderr or "")
-        return f"TIMEOUT tras {timeout}s.\n{_truncate(str(partial))}"
+        parts = [exc.stdout, exc.stderr]
+        partial = "\n".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else (x or "") for x in parts)
+        return f"TIMEOUT tras {timeout}s; estado no confirmado.\n{summarize(partial)}"
     except Exception as exc:  # noqa: BLE001
         return f"ERROR al ejecutar: {exc}"
 
     output = (result.stdout or "") + (result.stderr or "")
     output = output.strip()
     if result.returncode != 0:
-        return f"exit={result.returncode}\n{_truncate(output)}"
-    return _truncate(output) or "(sin salida)"
+        return f"exit={result.returncode}\n{summarize(output)}"
+    return summarize(output) or "(sin salida)"
 
 
 mcp = FastMCP(
@@ -219,7 +232,7 @@ mcp = FastMCP(
 
 
 @mcp.tool()
-def run_powershell(script: str, timeout: int = 120) -> str:
+def run_powershell(script: str, timeout: int = 120, max_chars: int = 4000) -> str:
     """Ejecuta PowerShell dentro del guest y devuelve stdout+stderr.
     El script se guarda como .ps1 UTF-8 con BOM para respetar acentos y ñ."""
     prelude = (
@@ -243,6 +256,7 @@ def run_powershell(script: str, timeout: int = 120) -> str:
             ],
             timeout=timeout,
             cwd=str(Path.home()),
+            max_chars=max_chars,
         )
     finally:
         try:
@@ -252,24 +266,27 @@ def run_powershell(script: str, timeout: int = 120) -> str:
 
 
 @mcp.tool()
-def run_command(command: str, timeout: int = 120) -> str:
+def run_command(command: str, timeout: int = 120, max_chars: int = 4000) -> str:
     """Ejecuta un comando de cmd.exe en el guest (útil para herramientas nativas)."""
     return _run_process(
         [r"C:\Windows\System32\cmd.exe", "/c", command],
         timeout=timeout,
         cwd=str(Path.home()),
+            max_chars=max_chars,
     )
 
 
 @mcp.tool()
-def read_file(path: str, max_bytes: int = 200000) -> str:
+def read_file(path: str, max_bytes: int = 12000) -> str:
     """Lee un archivo de texto del guest (UTF-8 con fallback a latin-1)."""
     file = Path(path)
     if not file.exists():
         return f"No existe: {file}"
     if file.is_dir():
         return f"Es un directorio: {file}"
-    data = file.read_bytes()[:max_bytes]
+    max_bytes = max(1, min(int(max_bytes), 200000))
+    with file.open("rb") as handle:
+        data = handle.read(max_bytes)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -315,7 +332,7 @@ def list_dir(path: str = "C:\\") -> str:
                 entries.append({"name": item.name, "error": str(exc)})
     except PermissionError as exc:
         return f"Sin permiso para listar {folder}: {exc}"
-    return json.dumps(entries, ensure_ascii=False, indent=2)
+    return json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
@@ -364,7 +381,7 @@ def get_system_info() -> str:
             if addr.family == socket.AF_INET and not addr.address.startswith("127.")
         ],
     }
-    return json.dumps(info, ensure_ascii=False, indent=2)
+    return json.dumps(info, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
@@ -388,44 +405,110 @@ def list_services(name_filter: str = "") -> str:
                 "start_type": data.get("start_type"),
             }
         )
-    return json.dumps(services, ensure_ascii=False, indent=2)
+    return json.dumps(services, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
-def screenshot() -> Image:
-    """Captura el escritorio completo del guest (todas las pantallas)."""
-    path = _evidence_dir() / "latest.png"
-    ImageGrab.grab(all_screens=True).save(path)
-    return Image(path=str(path))
+def screenshot(max_width: int = 0) -> Image:
+    """Captura del guest. Por defecto conserva coordenadas reales; max_width reduce píxeles para inspección, no para calcular clics."""
+    image = ImageGrab.grab(all_screens=True)
+    if max_width > 0 and image.width > max_width:
+        image.thumbnail((max_width, max(1, round(image.height * max_width / image.width))))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return Image(data=buffer.getvalue(), format="png")
 
 
-@mcp.tool()
-def save_evidence(name: str, description: str) -> str:
-    """Guarda una captura numerada para documentar un paso."""
+
+# Evidence helpers are self-contained so deploy.py still copies only server.py.
+_EVIDENCE_LOCK = threading.Lock()
+
+def _session_folder(root, session):
+    if not session:
+        return root
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", session):
+        raise ValueError("session debe contener 1-64 letras, números, guiones o subrayados.")
+    folder = root / session
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+def _save_capture(root, name, description, capture, session=""):
     safe = re.sub(r"[^a-zA-Z0-9_-]", "-", name)[:50]
     if not safe:
-        return "Nombre no válido."
+        raise ValueError("Nombre no válido.")
+    folder = _session_folder(root, session)
+    with _EVIDENCE_LOCK:
+        nums = [int(p.name.split("-", 1)[0]) for p in folder.glob("*.png")
+                if re.match(r"^\d+-", p.name)]
+        index = max(nums, default=0) + 1
+        path = folder / f"{index:04d}-{safe}-{uuid.uuid4().hex[:8]}.png"
+        image = capture()
+        image.save(path, "PNG")
+        record = {"number": index, "name": safe, "description": description[:500],
+                  "timestamp": datetime.now().isoformat(timespec="seconds"),
+                  "image": path.name}
+        with (folder / "evidence.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return str(path)
 
-    folder = _evidence_dir()
-    index = 1
-    while (folder / f"{index:03d}-{safe}.png").exists():
-        index += 1
+def _build_manual(root, session, title):
+    folder = _session_folder(root, session)
+    manifest = folder / "evidence.jsonl"
+    if not manifest.is_file():
+        return json.dumps({"ok": False, "error": "Sin evidencias registradas", "folder": str(folder)}, ensure_ascii=False)
+    def clean(value):
+        return " ".join(str(value).split()).replace("<", "&lt;").replace(">", "&gt;").replace("[", "\\[").replace("]", "\\]")
+    with _EVIDENCE_LOCK:
+        records, skipped = [], 0
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+                image = r["image"]
+                if not isinstance(image, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+\.png", image) or not (folder / image).is_file():
+                    skipped += 1
+                    continue
+                records.append(r)
+            except (ValueError, KeyError, TypeError):
+                skipped += 1
+        if not records:
+            return json.dumps({"ok": False, "error": "No hay capturas válidas", "skipped": skipped})
+        lines = ["# " + clean(title or "Manual de evidencias"), "",
+                 "Registro de capturas reales. Las descripciones son las proporcionadas al guardar cada evidencia; no certifican por sí solas que la configuración funcione.", ""]
+        for i, r in enumerate(records, 1):
+            lines += [f"## Paso {i}: {clean(r.get('name', 'Captura'))}", "",
+                      clean(r.get("description", "")), "", "Fecha: " + clean(r.get("timestamp", "")), "",
+                      f"![Evidencia {i}]({r['image']})", ""]
+        if skipped:
+            lines += [f"Evidencias omitidas por registro inválido o archivo ausente: {skipped}.", ""]
+        path = folder / "MANUAL.md"
+        tmp = folder / ("manual-" + uuid.uuid4().hex + ".tmp")
+        tmp.write_text("\n".join(lines), encoding="utf-8")
+        os.replace(tmp, path)
+    return json.dumps({"ok": True, "manual": str(path), "captures": len(records), "skipped": skipped}, ensure_ascii=False, separators=(",", ":"))
 
-    path = folder / f"{index:03d}-{safe}.png"
-    ImageGrab.grab(all_screens=True).save(path)
+@mcp.tool()
+def save_evidence(name: str, description: str, session: str = "") -> str:
+    """Guarda PNG original localmente sin enviarlo al modelo. Usa la misma session para todo el manual."""
+    return _save_capture(_evidence_dir(), name, description, lambda: ImageGrab.grab(all_screens=True), session)
 
-    record = {
-        "number": index,
-        "name": safe,
-        "description": description[:500],
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
-        "image": path.name,
-    }
-    with (folder / "evidence.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    return f"Captura guardada: {path}"
-
+@mcp.tool()
+def generate_manual(session: str = "", title: str = "Manual de Windows Server") -> str:
+    """Genera MANUAL.md desde las capturas de una sesión; devuelve ruta y cantidades."""
+    # Include fallback location if the shared folder disappeared or was never mounted.
+    roots = [_evidence_dir()]
+    if LOCAL_EVIDENCE not in roots:
+        roots.append(LOCAL_EVIDENCE)
+    for root in roots:
+        folder = _session_folder(root, session)
+        if (folder / "evidence.jsonl").is_file():
+            result = json.loads(_build_manual(root, session, title))
+            if result.get("ok"):
+                others = [str(_session_folder(r, session)) for r in roots if r != root and (_session_folder(r, session) / "evidence.jsonl").is_file()]
+                if others:
+                    result["other_evidence_folders"] = others
+                return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps({"ok": False, "error": "Sin evidencias válidas en la sesión"})
 
 @mcp.tool()
 def click(x: int, y: int, button: str = "left", clicks: int = 1) -> str:
@@ -538,7 +621,7 @@ def list_windows() -> str:
         return True
 
     user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(callback), None)
-    return json.dumps(windows, ensure_ascii=False, indent=2)
+    return json.dumps(windows, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()

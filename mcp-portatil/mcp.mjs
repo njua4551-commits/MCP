@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
@@ -15,7 +15,9 @@ const print = value => console.log(JSON.stringify(value, null, 2));
 const help = `mcp-ia config <json|vscode|codex|opencode> [servidor ...]
 mcp-ia serve <servidor>
 mcp-ia list <servidor>
+mcp-ia list-names <servidor>
 mcp-ia call <servidor> <herramienta> [objeto JSON o - para stdin]
+mcp-ia call-compact <servidor> <herramienta> [objeto JSON o - para stdin]
 Servidores: ${ids.join(', ')}`;
 
 function server(id) {
@@ -135,9 +137,33 @@ async function serve(id) {
   require(cli);
 }
 
+// Compact mode preserves the complete result locally; no base64 image is printed.
+function compactResult(result) {
+  const folder = mkdtempSync(join(tmpdir(), 'mcp-result-'));
+  const full = join(folder, 'result.json');
+  writeFileSync(full, JSON.stringify(result), { mode: 0o600 });
+  let remaining = 4000;
+  const content = (result.content || []).slice(0, 24).map((block, i) => {
+    if (block.type === 'image' && typeof block.data === 'string') {
+      const ext = block.mimeType === 'image/png' ? 'png' : block.mimeType === 'image/jpeg' ? 'jpg' : 'bin';
+      const path = join(folder, 'image-' + i + '.' + ext);
+      writeFileSync(path, Buffer.from(block.data, 'base64'), { mode: 0o600 });
+      return { type: 'image_file', path, mimeType: block.mimeType };
+    }
+    if (block.type === 'text' && typeof block.text === 'string') {
+      const text = block.text.slice(0, remaining);
+      remaining -= text.length;
+      return { type: 'text', text, truncated: text.length < block.text.length };
+    }
+    return { type: block.type, saved_in: full };
+  });
+  return { isError: Boolean(result.isError), content, full_result: full,
+    omitted_blocks: Math.max(0, (result.content || []).length - 24) };
+}
+
 async function clientCommand(op, id, tool, raw) {
   let args;
-  if (op === 'call') {
+  if (op === 'call' || op === 'call-compact') {
     if (!tool) throw new Error(help);
     args = JSON.parse(raw === '-' ? readFileSync(0, 'utf8') : (raw ?? '{}'));
     if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new Error('Los argumentos deben ser un objeto JSON.');
@@ -153,7 +179,7 @@ async function clientCommand(op, id, tool, raw) {
   const client = new Client({ name: 'mcp-ia', version: '1.0.0' });
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [script, 'serve', id], env: pass }));
-    if (op === 'list') {
+    if (op === 'list' || op === 'list-names') {
       const tools = [];
       let cursor;
       do {
@@ -161,10 +187,12 @@ async function clientCommand(op, id, tool, raw) {
         tools.push(...page.tools);
         cursor = page.nextCursor;
       } while (cursor);
-      print(tools);
+      if (op === 'list-names') console.log(JSON.stringify(tools.map(t => t.name)));
+      else print(tools);
     } else {
       const result = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: 180000 });
-      print(result);
+      if (op === 'call-compact') console.log(JSON.stringify(compactResult(result)));
+      else print(result);
       if (result.isError) process.exitCode = 1;
     }
   } finally { await client.close(); }
@@ -175,7 +203,7 @@ try {
   if (!op || op === '--help' || op === '-h') console.log(help);
   else if (op === 'config') config(id, args);
   else if (op === 'serve') await serve(server(id));
-  else if (op === 'list' || op === 'call') await clientCommand(op, server(id), ...args);
+  else if (['list','list-names','call','call-compact'].includes(op)) await clientCommand(op, server(id), ...args);
   else throw new Error(help);
 } catch (error) {
   console.error(error.message);

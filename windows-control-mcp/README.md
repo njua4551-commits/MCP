@@ -131,3 +131,10 @@ Para rotarlo:
 
 Evidencia de la prueba inicial: `C:\Users\Enoc\Desktop\iss2\002-notepad-acentos.png`
 (Notepad con acentos y ñ escritos desde OpenCode, sin clic manual previo).
+
+## Modo económico y manual de evidencias
+- `run_powershell` y `run_command`: `max_chars=4000` por defecto; máximo 30000. Las salidas extensas quedan en `C:\opencode-agent\command-results`; protege esa carpeta, puede contener datos privados. `read_file` lee 12000 bytes por defecto (máximo 200000).
+- `screenshot(max_width=0)` conserva tamaño real. Un ancho reducido sirve para inspección, no para calcular clics directos. Las vistas temporales se devuelven en memoria.
+- `save_evidence(name, description, session="iis-lab")` guarda PNG completo sin enviarlo al modelo. Usa descripciones de acciones realizadas y resultados comprobados, sin secretos.
+- `generate_manual(session="iis-lab", title="Configuración de IIS")` crea MANUAL.md en esa carpeta y devuelve la ruta. Si hubo cambios de carpeta compartida a local, revisa también la carpeta de respaldo; no se fusionan automáticamente.
+- El manual documenta capturas, no certifica que el servidor funciona. Verifica servicios y HTTP antes de declarar éxito. Mantén el entorno aislado y las aprobaciones de cambios sensibles.

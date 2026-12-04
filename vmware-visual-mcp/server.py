@@ -4,6 +4,9 @@ import os
 import re
 import subprocess
 import tempfile
+import io
+import threading
+import uuid
 import time
 from datetime import datetime
 from pathlib import Path
@@ -126,9 +129,9 @@ def _screen_capture(hwnd, allow_focus: bool = True) -> PILImage.Image:
                 f"No se pudo traer '{title}' al frente para capturarla. "
                 "Haz clic en la ventana y vuelve a intentarlo."
             )
-    elif win32gui.IsIconic(hwnd):
+    elif win32gui.IsIconic(hwnd) or win32gui.GetForegroundWindow() != hwnd:
         raise RuntimeError(
-            f"'{title}' está minimizada. Usa activate=True para restaurarla."
+            f"'{title}' no está al frente. Usa activate=True o actívala manualmente."
         )
 
     left, top, width, height = _visible_rect(hwnd)
@@ -309,38 +312,88 @@ def take_screenshot(
     img = _grab(window_title, allow_focus=activate)
     img = _crop(img, crop)
     img = _resize(img, max_width)
-    path = EVIDENCE / "latest.jpg"
-    img.convert("RGB").save(path, "JPEG", quality=quality)
-    return Image(path=str(path))
+    buffer = io.BytesIO()
+    img.convert("RGB").save(buffer, "JPEG", quality=max(1, min(100, quality)))
+    return Image(data=buffer.getvalue(), format="jpeg")
+
+
+
+# Evidence helpers are self-contained so deploy.py still copies only server.py.
+_EVIDENCE_LOCK = threading.Lock()
+
+def _session_folder(root, session):
+    if not session:
+        return root
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", session):
+        raise ValueError("session debe contener 1-64 letras, números, guiones o subrayados.")
+    folder = root / session
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+def _save_capture(root, name, description, capture, session=""):
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "-", name)[:50]
+    if not safe:
+        raise ValueError("Nombre no válido.")
+    folder = _session_folder(root, session)
+    with _EVIDENCE_LOCK:
+        nums = [int(p.name.split("-", 1)[0]) for p in folder.glob("*.png")
+                if re.match(r"^\d+-", p.name)]
+        index = max(nums, default=0) + 1
+        path = folder / f"{index:04d}-{safe}-{uuid.uuid4().hex[:8]}.png"
+        image = capture()
+        image.save(path, "PNG")
+        record = {"number": index, "name": safe, "description": description[:500],
+                  "timestamp": datetime.now().isoformat(timespec="seconds"),
+                  "image": path.name}
+        with (folder / "evidence.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return str(path)
+
+def _build_manual(root, session, title):
+    folder = _session_folder(root, session)
+    manifest = folder / "evidence.jsonl"
+    if not manifest.is_file():
+        return json.dumps({"ok": False, "error": "Sin evidencias registradas", "folder": str(folder)}, ensure_ascii=False)
+    def clean(value):
+        return " ".join(str(value).split()).replace("<", "&lt;").replace(">", "&gt;").replace("[", "\\[").replace("]", "\\]")
+    with _EVIDENCE_LOCK:
+        records, skipped = [], 0
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+                image = r["image"]
+                if not isinstance(image, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+\.png", image) or not (folder / image).is_file():
+                    skipped += 1
+                    continue
+                records.append(r)
+            except (ValueError, KeyError, TypeError):
+                skipped += 1
+        if not records:
+            return json.dumps({"ok": False, "error": "No hay capturas válidas", "skipped": skipped})
+        lines = ["# " + clean(title or "Manual de evidencias"), "",
+                 "Registro de capturas reales. Las descripciones son las proporcionadas al guardar cada evidencia; no certifican por sí solas que la configuración funcione.", ""]
+        for i, r in enumerate(records, 1):
+            lines += [f"## Paso {i}: {clean(r.get('name', 'Captura'))}", "",
+                      clean(r.get("description", "")), "", "Fecha: " + clean(r.get("timestamp", "")), "",
+                      f"![Evidencia {i}]({r['image']})", ""]
+        if skipped:
+            lines += [f"Evidencias omitidas por registro inválido o archivo ausente: {skipped}.", ""]
+        path = folder / "MANUAL.md"
+        tmp = folder / ("manual-" + uuid.uuid4().hex + ".tmp")
+        tmp.write_text("\n".join(lines), encoding="utf-8")
+        os.replace(tmp, path)
+    return json.dumps({"ok": True, "manual": str(path), "captures": len(records), "skipped": skipped}, ensure_ascii=False, separators=(",", ":"))
+
+@mcp.tool()
+def save_evidence(name: str, description: str, window_title: str = "", session: str = "") -> str:
+    """Guarda PNG original localmente; no devuelve la imagen al modelo."""
+    return _save_capture(EVIDENCE, name, description, lambda: _grab(window_title), session)
 
 
 @mcp.tool()
-def save_evidence(name: str, description: str, window_title: str = "") -> str:
-    """Guarda una captura numerada para documentar un paso (pantalla completa o una ventana)."""
-    name = re.sub(r"[^a-zA-Z0-9_-]", "-", name)[:50]
-    if not name:
-        return "Nombre no válido."
-
-    index = 1
-    while (EVIDENCE / f"{index:03d}-{name}.png").exists():
-        index += 1
-
-    path = EVIDENCE / f"{index:03d}-{name}.png"
-    _grab(window_title).save(path)
-
-    record = {
-        "number": index,
-        "name": name,
-        "description": description[:500],
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
-        "image": path.name,
-    }
-
-    with (EVIDENCE / "evidence.jsonl").open("a", encoding="utf-8") as file:
-        file.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-    return f"Captura guardada: {path}"
-
+def generate_manual(session: str = "", title: str = "Manual de VMware") -> str:
+    """Genera MANUAL.md de la sesión y devuelve solo ruta y cantidades."""
+    return _build_manual(EVIDENCE, session, title)
 
 @mcp.tool()
 def focus_window(window_title: str) -> str:
