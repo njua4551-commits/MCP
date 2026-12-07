@@ -1,17 +1,26 @@
 # MCP Servers para OpenCode
 
-Colección de servidores [MCP](https://modelcontextprotocol.io/) usados con OpenCode
-para automatizar **VMware**, **Cisco Packet Tracer**, **Playwright** y una **VM invitada**.
-También puedes conectar el [escritorio Linux](#escritorio-linux-opcional) por separado.
+El **kit portátil** incluye los servidores [MCP](https://modelcontextprotocol.io/)
+para Playwright, Cisco Packet Tracer, VMware y una VM Windows. Si solo quieres
+controlar tu escritorio Linux, ve directamente a [instalar `computer-use-linux`](#escritorio-linux-opcional).
 
-Para instalar los cuatro MCP juntos, usa el [kit portátil](mcp-portatil/README.md). Para Packet Tracer 9.0.1, sigue la [guía de Cisco: instalación, conexión y primera topología](mcp-portatil/cisco/README.md).
+## Instalación rápida del kit en OpenCode
+
+1. Necesitas **Node.js 22 o posterior y npm**. [Descarga el ZIP](https://github.com/njua4551-commits/MCP/archive/refs/heads/main.zip), descomprímelo y abre una terminal en la carpeta `mcp-portatil/`.
+2. Ejecuta `npm ci`. Si vas a usar **Playwright**, ejecuta también `npx playwright install chromium`.
+3. Ejecuta `node mcp.mjs config opencode` para generar la configuración de los cuatro. Si solo quieres uno, indica su nombre; por ejemplo, `node mcp.mjs config opencode playwright`.
+4. El comando imprime la configuración. Copia las entradas de `mcp.servers` al mismo apartado de tu `opencode.json` o `opencode.jsonc`, conserva las entradas que ya tengas y comprueba el registro con `opencode mcp list`.
+
+Para **Cisco**, abre Packet Tracer y [conecta el puente](mcp-portatil/cisco/README.md#2-conectar-packet-tracer). Para **VMware**, el host necesita Python y `vmrun`; para la **VM Windows**, necesitas un servicio activo, su URL y su token. La [guía del kit](mcp-portatil/README.md#qué-necesita-cada-servidor) explica cómo conectar cada uno.
+
+## Qué hace cada MCP
 
 | MCP | Tipo | Lenguaje | Qué hace |
 |---|---|---|---|
-| `vmware-visual-mcp` | local (stdio) | Python | Localiza/enfoca la ventana de VMware Workstation, captura pantalla, mueve ratón y teclado del host. |
-| `windows-control-mcp` | remoto (HTTP) | Python | Corre dentro de Windows: PowerShell, archivos, portapapeles, capturas y control real del escritorio del invitado. |
+| `vmware` (kit) / `vmware-visual-mcp` (Windows) | local (stdio) | Python | El kit gestiona las VM con `vmrun`. La versión visual controla la ventana de Workstation, el ratón y el teclado del host. |
+| `windows-control-mcp` | stdio en el kit, HTTP en la VM | Python | Corre dentro de Windows: PowerShell, archivos, portapapeles, capturas y control del escritorio del invitado. |
 | `cisco-pt-mcp` | local (stdio) | TypeScript/Node | Controla Packet Tracer vía su API de scripting y un puente HTTP: crear topologías, configurar PCs/IOS, ping, capturas. |
-| `playwright-mcp` | local (stdio) | Node (npm) | Navegador real vía CDP; solo se versiona la configuración (paquete oficial `@playwright/mcp`). |
+| `playwright` | local (stdio) | Node (npm) | El kit abre Chromium con un perfil aislado. La configuración manual conecta Chrome por CDP. Ambos usan el paquete oficial `@playwright/mcp`. |
 | [`computer-use-linux`](https://github.com/agent-sh/computer-use-linux) | local (stdio) | Rust | Lee controles accesibles y usa el ratón y el teclado de la sesión gráfica de Linux. |
 
 ## Estructura
@@ -25,32 +34,33 @@ computer-use-linux/       Ejemplo de configuración para Linux
 opencode.json.example     Configuración de los 4 MCP para Windows
 ```
 
-## Requisitos para Windows
+## Requisitos para la instalación manual en Windows
 
 - Windows 10/11
 - Python 3.11+ (los MCP Python usan `mcp`, `pyautogui`, `psutil`, `pillow`, `pytesseract`)
 - Node.js 20+ (para `cisco-pt-mcp` y `playwright-mcp`)
-- VMware Workstation, Cisco Packet Tracer 8.x, Google Chrome
+- Según el MCP que elijas: VMware Workstation, Cisco Packet Tracer o Google Chrome.
 
-## Instalación en Windows
+## Instalación manual en Windows (sin el kit)
+
+Desde la raíz del repositorio, ejecuta solo los comandos del MCP que quieras:
 
 ```powershell
-# MCP Python (repetir por cada uno)
-cd vmware-visual-mcp
-python -m venv .venv
-.\.venv\Scripts\pip install -r requirements.txt
+# VMware (en el host)
+python -m venv .\vmware-visual-mcp\.venv
+.\vmware-visual-mcp\.venv\Scripts\python.exe -m pip install -r .\vmware-visual-mcp\requirements.txt
 
-# MCP TypeScript
-cd cisco-pt-mcp
-npm install
-npm run build
+# Cisco
+npm --prefix .\cisco-pt-mcp install
+npm --prefix .\cisco-pt-mcp run build
 
 # Playwright
 npm install -g @playwright/mcp@0.0.83
 ```
 
-En Packet Tracer hay que cargar la extensión de `cisco-pt-mcp/pt-extension/`
-(`main.js` + `interface/bridge.html`) desde *Extensions → Scripting → Run*.
+Para Cisco, [carga la extensión en Packet Tracer](cisco-pt-mcp/INSTALAR.md#3-bridge-dentro-de-packet-tracer-file-script-module).
+Para Playwright, [abre Chrome con CDP](playwright-mcp/README.md#uso-en-opencode).
+El [servicio de control de Windows](windows-control-mcp/README.md) se ejecuta dentro de la VM.
 
 ## Configuración de OpenCode en Windows
 
