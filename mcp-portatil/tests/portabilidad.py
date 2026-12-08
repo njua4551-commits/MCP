@@ -140,7 +140,8 @@ class Portabilidad(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("MCP_TEST_BROWSER"), "requiere Chromium de Playwright")
     def test_navegador_real(self):
-        result = cli("call", "playwright", "browser_navigate", '{"url":"about:blank"}')
+        result = cli("call", "playwright", "browser_navigate", '{"url":"about:blank"}', check=False)
+        self.assertEqual(result.returncode, 0, (result.stderr or result.stdout)[:2500])
         reply = json.loads(result.stdout)
         self.assertFalse(reply.get("isError"))
         self.assertIn("about:blank", str(reply["content"]))
