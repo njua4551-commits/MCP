@@ -148,6 +148,25 @@ async function guest() {
   process.once('SIGTERM', close);
 }
 
+function chromiumExecutable() {
+  if (env.PLAYWRIGHT_MCP_EXECUTABLE_PATH) {
+    if (!existsSync(env.PLAYWRIGHT_MCP_EXECUTABLE_PATH))
+      throw new Error('No se encontró el navegador indicado en PLAYWRIGHT_MCP_EXECUTABLE_PATH.');
+    return env.PLAYWRIGHT_MCP_EXECUTABLE_PATH;
+  }
+  const systemChrome = '/opt/google/chrome/chrome';
+  if (process.platform === 'linux' && existsSync(systemChrome)) {
+    // Ubuntu permite los espacios de nombres al Chrome instalado con su perfil de AppArmor.
+    try {
+      if (readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1')
+        return systemChrome;
+    } catch { /* Sin esta política, usar la versión de Chromium de Playwright. */ }
+  }
+  const browser = require('playwright').chromium.executablePath();
+  if (!existsSync(browser)) throw new Error('Falta Chromium. En la carpeta del kit ejecuta: npx playwright install chromium');
+  return browser;
+}
+
 async function serve(id) {
   if (id === 'windows-control-mcp') return guest();
   if (id === 'vmware' || id === 'vmware-visual-mcp') return vmware(id === 'vmware-visual-mcp');
@@ -158,8 +177,7 @@ async function serve(id) {
     return import('./cisco/dist/server.js');
   }
   const cli = join(dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js');
-  const browser = env.PLAYWRIGHT_MCP_EXECUTABLE_PATH || require('playwright').chromium.executablePath();
-  if (!existsSync(browser)) throw new Error('Falta Chromium. En la carpeta del kit ejecuta: npx playwright install chromium');
+  const browser = chromiumExecutable();
   const output = env.PLAYWRIGHT_MCP_OUTPUT_DIR || join(tmpdir(), 'mcp-portatil', 'playwright');
   process.argv = [process.execPath, cli, '--headless', '--isolated', '--executable-path', browser, '--output-dir', output];
   require(cli);

@@ -12,7 +12,9 @@ npx playwright install chromium
 node mcp.mjs config opencode playwright
 ```
 
-Chromium solo es necesario para Playwright. En Linux sin bibliotecas de navegador, usa `npx playwright install --with-deps chromium` en una distribución compatible. Para habilitar el comando corto `mcp-ia` desde cualquier directorio: `npm link` (o usa `node` y la ruta completa a `mcp.mjs`).
+Chromium solo es necesario para Playwright. En Linux sin bibliotecas de navegador, usa `npx playwright install --with-deps chromium` en una distribución compatible. Si Ubuntu muestra `No usable sandbox!`, instala [Google Chrome para Linux](https://www.google.com/chrome/) con su paquete oficial. El kit usa ese Chrome automáticamente cuando AppArmor restringe los espacios de nombres, y conserva el aislamiento del navegador. Si ya tienes otro Chromium autorizado por tu sistema, indica su ruta absoluta en `PLAYWRIGHT_MCP_EXECUTABLE_PATH`.
+
+Para habilitar el comando corto `mcp-ia` desde cualquier directorio: `npm link` (o usa `node` y la ruta completa a `mcp.mjs`).
 
 ## Conectar un cliente
 
@@ -20,7 +22,7 @@ Genera el formato **en el equipo donde corre el cliente**. El resultado contiene
 
 | Cliente | Comando | Destino |
 |---|---|---|
-| **OpenCode V2** | `node mcp.mjs config opencode desktop playwright` | Fusiona `mcp.servers` con `opencode.json(c)` y comprueba `opencode mcp list` |
+| **OpenCode V2** | `node mcp.mjs config opencode desktop playwright` | Fusiona `mcp.servers` con `opencode.json(c)` y comprueba el estado en `/mcps` o `opencode mcp list` una vez cargado el proyecto |
 | Claude Code, Claude Desktop, Cursor, Gemini CLI y clientes con `mcpServers` | `node mcp.mjs config json` | `.mcp.json` de Claude Code, `claude_desktop_config.json`, `~/.cursor/mcp.json` o `~/.gemini/settings.json` |
 | VS Code / Code - OSS | `node mcp.mjs config vscode` | `MCP: Open User Configuration` o `.vscode/mcp.json` |
 | Codex CLI | `node mcp.mjs config codex` | `~/.codex/config.toml` |
