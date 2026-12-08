@@ -1,0 +1,48 @@
+name: Portabilidad MCP
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  kit:
+    name: Kit / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mcp-portatil
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: npm ci
+      - run: python -m pip install uv
+      - run: npx playwright install --with-deps chromium
+        if: runner.os == 'Linux'
+      - run: npx playwright install chromium
+        if: runner.os != 'Linux'
+      - name: Escritorio Linux
+        if: runner.os == 'Linux'
+        run: npm install -g @avifen/computer-use-linux@0.7.67
+      - name: Escritorio macOS
+        if: runner.os == 'macOS'
+        run: npm install -g @steipete/peekaboo@4.9.11
+      - name: Escritorio, invitado y VMware visual en Windows
+        if: runner.os == 'Windows'
+        run: |
+          uv tool install --python 3.14 windows-mcp==0.9.1
+          python -m pip install -r ../vmware-visual-mcp/requirements.txt -r ../windows-control-mcp/requirements.txt
+      - name: Probar configuraciones, stdio, navegador y HTTP autenticado
+        env:
+          MCP_TEST_NATIVE: '1'
+          MCP_TEST_BROWSER: '1'
+          MCP_TEST_HTTP: '1'
+        run: python -B tests/portabilidad.py

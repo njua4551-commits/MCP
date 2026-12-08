@@ -1,6 +1,6 @@
 # MCP portátil
 
-Cuatro servidores independientes del proveedor de IA. Un cliente con MCP local los inicia por **stdio**; una IA con acceso a terminal puede usar `mcp-ia list` y `mcp-ia call`. Un chat sin herramientas, terminal ni conector no puede ejecutarlos.
+Un mismo lanzador para **OpenCode** y otros agentes. Separa el equipo del cliente del equipo que tiene el escritorio, Packet Tracer, VMware o el servicio Windows. Si son el mismo equipo, usa **stdio**; si son dos, puedes conectar por **Streamable HTTP**.
 
 ## En otro equipo
 
@@ -9,7 +9,7 @@ Descomprime el kit en una carpeta permanente. Desde esa carpeta, con **Node.js 2
 ```sh
 npm ci
 npx playwright install chromium
-node mcp.mjs config json
+node mcp.mjs config opencode playwright
 ```
 
 Chromium solo es necesario para Playwright. En Linux sin bibliotecas de navegador, usa `npx playwright install --with-deps chromium` en una distribución compatible. Para habilitar el comando corto `mcp-ia` desde cualquier directorio: `npm link` (o usa `node` y la ruta completa a `mcp.mjs`).
@@ -20,12 +20,49 @@ Genera el formato **en el equipo donde corre el cliente**. El resultado contiene
 
 | Cliente | Comando | Destino |
 |---|---|---|
+| **OpenCode V2** | `node mcp.mjs config opencode desktop playwright` | Fusiona `mcp.servers` con `opencode.json(c)` y comprueba `opencode mcp list` |
 | Claude Code, Claude Desktop, Cursor, Gemini CLI y clientes con `mcpServers` | `node mcp.mjs config json` | `.mcp.json` de Claude Code, `claude_desktop_config.json`, `~/.cursor/mcp.json` o `~/.gemini/settings.json` |
 | VS Code / Code - OSS | `node mcp.mjs config vscode` | `MCP: Open User Configuration` o `.vscode/mcp.json` |
 | Codex CLI | `node mcp.mjs config codex` | `~/.codex/config.toml` |
-| OpenCode V2 | `node mcp.mjs config opencode` | `mcp.servers` en `opencode.json` |
 
 Puedes seleccionar servidores: `node mcp.mjs config codex playwright cisco-pt-mcp`. Para otro cliente stdio, el ejecutable es Node y los argumentos son **tres entradas separadas**: la ruta absoluta a `mcp.mjs`, `serve` y el nombre del servidor.
+
+`node mcp.mjs config` imprime la configuración OpenCode de los cuatro servidores originales. `desktop` y `vmware-visual-mcp` se añaden **por nombre**. La configuración de Codex incluye `env_vars` para heredar por nombre los ajustes del servidor, sin copiar sus valores.
+
+### Escritorio nativo
+
+Instala **solo la fila de tu sistema**, en el equipo que vas a controlar:
+
+| Sistema del escritorio | Instalación del controlador externo | Requisitos |
+|---|---|---|
+| Linux | `npm install -g @avifen/computer-use-linux@0.7.67` | Sesión gráfica Wayland/X11. Si ya lo usas, aprovecha la instalación existente. Comprueba `computer-use-linux doctor`. |
+| Windows 10/11 | `uv tool install --python 3.14 windows-mcp==0.9.1` | [uv](https://docs.astral.sh/uv/) y una sesión interactiva. Usa las API de accesibilidad de Windows. |
+| macOS 15+ | `npm install -g @steipete/peekaboo@4.9.11` | Concede **Accesibilidad** al controlador; para capturas, también **Grabación de pantalla**. Comprueba `peekaboo permissions status`. |
+
+En los tres: `node mcp.mjs list-names desktop` pide el catálogo **sin mover el ratón**. Después registra `node mcp.mjs config opencode desktop` o el formato de tu cliente. Si el agente gráfico tiene un `PATH` distinto del de tu terminal, define `MCP_DESKTOP_BIN` con la **ruta absoluta al ejecutable** en el entorno del servidor. No necesita argumentos ni comillas adicionales dentro del valor.
+
+Los nombres de las herramientas, las aplicaciones accesibles y el indicador de actividad dependen del controlador. En Linux se conserva el indicador de [`computer-use-linux`](https://github.com/agent-sh/computer-use-linux); en Windows y Mac se usan [Windows-MCP](https://github.com/CursorTouch/Windows-MCP) y [Peekaboo](https://github.com/openclaw/Peekaboo), respectivamente. Una sesión gráfica y sus permisos siguen siendo necesarios para operar el escritorio.
+
+### Clientes HTTP y otro equipo
+
+Un agente que acepte **Streamable HTTP con cabecera Bearer** puede usar cualquiera de los seis servidores sin instalar Node en el cliente. En el equipo que tiene la aplicación, instala los requisitos del MCP y [uv](https://docs.astral.sh/uv/); proporciona `MCP_PROXY_AUTH_TOKEN` mediante el entorno (usa un secreto aleatorio). Por ejemplo:
+
+```sh
+node mcp.mjs http vmware 8766
+```
+
+El lanzador inicia [`mcp-proxy` 0.15.2](https://github.com/sparfenyuk/mcp-proxy) en `127.0.0.1`, exige el token y sirve **un MCP por puerto**. La primera ejecución descarga el adaptador. Detén el servicio con Ctrl+C. Para conectarte desde **otro ordenador** con acceso SSH a ese equipo, ejecuta en el cliente `ssh -N -L 8766:127.0.0.1:8766 usuario@equipo`. Con el túnel abierto, la configuración de OpenCode en el cliente es:
+
+```json
+{
+  "mcp": { "servers": { "vmware-remoto": {
+    "type": "remote", "url": "http://127.0.0.1:8766/mcp", "oauth": false,
+    "headers": { "Authorization": "Bearer {env:MCP_PROXY_AUTH_TOKEN}" }
+  } } }
+}
+```
+
+Pon el mismo secreto en el entorno del cliente. En otro agente usa esa URL y cabecera en su formato de MCP remoto. Así, por ejemplo, un Mac puede usar la versión visual exacta de VMware que corre en Windows, o Windows puede controlar el escritorio Linux. Un chat web sin conector, terminal ni acceso al servidor no puede usar el kit; un servicio en la nube no ve el `localhost` de tu PC. Las rutas de capturas y archivos devueltas por un MCP remoto pertenecen al equipo que lo ejecuta.
 
 ## Usar desde una terminal
 
@@ -35,6 +72,7 @@ mcp-ia call playwright browser_navigate '{"url":"https://example.com"}'
 mcp-ia call cisco-pt-mcp pt_status
 mcp-ia call vmware vm_list
 mcp-ia call windows-control-mcp get_system_info
+mcp-ia list-names desktop
 ```
 
 `list` devuelve los nombres y esquemas en JSON. `call` acepta `{}` por defecto, un objeto JSON como argumento o `-` para leerlo de stdin (útil en Windows). Los errores de herramienta dan código de salida distinto de cero. Cada `call` abre una sesión nueva; para mantener las pestañas entre operaciones usa el servidor desde un cliente MCP persistente.
@@ -43,14 +81,16 @@ mcp-ia call windows-control-mcp get_system_info
 
 - **`playwright`**: Chromium headless, con un perfil aislado por cliente. Detecta el navegador instalado por Playwright. Opcionales: `PLAYWRIGHT_MCP_EXECUTABLE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_MCP_OUTPUT_DIR`. La salida predeterminada está en `mcp-portatil/playwright`, dentro del directorio temporal del sistema.
 - **`cisco-pt-mcp`**: Packet Tracer y el servidor deben compartir el mismo `localhost`. Lo más rápido: `Extensions → Scripting → Configure PT Script Module → Add` e importa `cisco/MCP-Bridge.pts` (ya trae el módulo, la interfaz y los permisos). Si prefieres montarlo a mano, en `Extensions → Scripting → Edit File Script Module` carga `main.js`, `runcode.js` y `interface/bridge.html` de `cisco/pt-extension/`; guarda y vuelve a abrir el `.pkt`. Después, `Extensions → MCP Bridge`, conecta al puerto `37101`. `pt_status` debe indicar `packetTracerConnected: true`; `listening: true` por sí solo no basta. Si cambias `PT_MCP_PORT` o `PT_MCP_TOKEN`, ajusta también la extensión. `pt_capture` solicita un PNG del lienzo a la API de Packet Tracer; en Windows también puede capturar la ventana.
-- **`vmware`**: se ejecuta en el **host** con Python 3 y `vmrun` de VMware Workstation o Fusion. `VMWARE_VMS_DIR` selecciona el directorio que contiene los `.vmx` o sus carpetas. Puedes fijar `MCP_PYTHON`, `VMRUN` (ruta al ejecutable) y `VMWARE_HOST_TYPE` (`ws`/`fusion`). Las operaciones dentro del invitado que requieren credenciales usan `VMWARE_GUEST_USER` y `VMWARE_GUEST_PASS`. Para ratón y teclado usa `windows-control-mcp`.
+- **`vmware`**: se ejecuta en el **host** con Python 3 y `vmrun` de Workstation (Windows/Linux) o Fusion (macOS). Busca `vmrun` en el `PATH` y en las rutas del fabricante. `VMWARE_VMS_DIR` selecciona la carpeta de las máquinas. Puedes fijar `MCP_PYTHON`, `VMRUN` y `VMWARE_HOST_TYPE` (`ws`/`fusion`). `vm_run_cmd` actúa en un invitado Windows con VMware Tools y las credenciales `VMWARE_GUEST_USER` y `VMWARE_GUEST_PASS`.
+- **`vmware-visual-mcp`**: requiere un **host Windows** y el repositorio completo. Sigue los dos [comandos de instalación en PowerShell](../README.md#instalación-manual-en-windows-sin-el-kit) de VMware. El lanzador encuentra ese entorno. En otros hosts usa `vmware` + `desktop` para sus propias ventanas, o el MCP visual de un Windows por HTTP.
 - **`windows-control-mcp`**: el servicio MCP existente debe estar activo en una VM Windows accesible desde el cliente. Para controlar el escritorio, la sesión debe estar desbloqueada. El adaptador usa Streamable HTTP con Bearer y lo presenta a la IA por stdio. En clientes que solo aceptan MCP remoto también puedes registrar directamente la URL del servicio con su cabecera de autenticación.
+- **`desktop`**: [instala el controlador nativo](#escritorio-nativo) en el sistema que tiene la sesión gráfica.
 
 ### Conectar otro cliente a una VM existente
 
 En el equipo del cliente, crea `~/.mcp-portatil/` (en Windows, dentro de tu carpeta de usuario). Guarda ahí `last_ip.txt` con la IP del invitado y `token.txt` con el token del servicio, legible solo por tu usuario. El adaptador usa `http://IP:8765/mcp`. En la instalación Linux original reutiliza los archivos de `~/.local/share/mcp/guest-vmware-mcp/` si no existe `~/.mcp-portatil/`.
 
-Para otra URL o HTTPS, configura **en el entorno del servidor** `MCP_GUEST_URL` y `MCP_GUEST_TOKEN_FILE` (ruta absoluta), o `MCP_GUEST_TOKEN`. También puedes fijar `MCP_GUEST_DIR` para el par de archivos. Si el cliente filtra variables heredadas, decláralas en su configuración; en Codex se usa `env_vars`. La VM debe admitir la conexión desde ese host: copiar el kit no cambia su red ni su firewall.
+Para otra URL o HTTPS, configura **en el entorno del servidor** `MCP_GUEST_URL` y `MCP_GUEST_TOKEN_FILE` (ruta absoluta), o `MCP_GUEST_TOKEN`. También puedes fijar `MCP_GUEST_DIR` para el par de archivos. Si no defines estos ajustes del kit, se admite también el par anterior `GUEST_MCP_URL` + `GUEST_MCP_TOKEN`. Si el cliente filtra variables heredadas, decláralas en su configuración. Para instalar el servicio en un invitado nuevo, consulta la [guía de Windows](../windows-control-mcp/README.md#instalar-en-otro-windows). La VM debe admitir la conexión desde ese host.
 
 ## Reproducir la demo de Cisco
 

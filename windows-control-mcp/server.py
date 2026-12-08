@@ -33,9 +33,9 @@ from mcp.server.fastmcp import FastMCP, Image
 from PIL import ImageGrab
 from starlette.responses import JSONResponse
 
-BASE = Path(r"C:\opencode-agent")
+BASE = Path(os.environ.get("WINDOWS_CONTROL_HOME") or r"C:\opencode-agent")
 LOCAL_EVIDENCE = BASE / "evidence"
-SHARED_EVIDENCE = Path(r"\\vmware-host\Shared Folders\iss2")
+SHARED_EVIDENCE = Path(os.environ.get("WINDOWS_CONTROL_SHARED_EVIDENCE") or r"\\vmware-host\Shared Folders\iss2")
 TMP = BASE / "tmp"
 LOG = BASE / "server.log"
 TOKEN_FILE = BASE / "token.txt"
@@ -45,8 +45,8 @@ for folder in (BASE, LOCAL_EVIDENCE, TMP):
 
 PYTHON = Path(sys.executable)
 POWERSHELL = Path(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
-PORT = 8765
-HOST = "0.0.0.0"
+PORT = int(os.environ.get("WINDOWS_CONTROL_PORT") or 8765)
+HOST = os.environ.get("WINDOWS_CONTROL_HOST") or "0.0.0.0"
 
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.15
@@ -222,7 +222,7 @@ def _run_process(args, timeout: int, cwd: str | None = None, max_chars: int = 40
 mcp = FastMCP(
     "windows-control-mcp",
     instructions=(
-        "Control nativo de la VM Windows Server 2019. Coordenadas de ratón en "
+        "Control de la sesión de Windows donde se ejecuta este servidor. Coordenadas de ratón en "
         "píxeles absolutos del escritorio del guest; usa screenshot para verlas."
     ),
     stateless_http=True,

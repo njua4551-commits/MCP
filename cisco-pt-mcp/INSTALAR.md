@@ -9,8 +9,9 @@ npm run build
 (`dist/` ya viene compilado, pero `npm install` es necesario para las dependencias.)
 
 ## 2. Registrar en OpenCode
-Copia `opencode.json` a tu carpeta de trabajo (o fusiónalo con el tuyo) y cambia
-`C:/RUTA/A/pt-mcp/dist/server.js` por la ruta real, con `/` en lugar de `\`.
+Si abres OpenCode desde `cisco-pt-mcp/`, el `opencode.json` incluido usa
+`dist/server.js`. Para otros proyectos, pon la ruta absoluta a ese archivo o usa
+`node mcp.mjs config opencode cisco-pt-mcp` desde `mcp-portatil/`.
 Comprueba: `opencode mcp list` → debe aparecer `cisco-pt-mcp`.
 Opcional: copia `AGENTS.md` a tu carpeta de trabajo.
 

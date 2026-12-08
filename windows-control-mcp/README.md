@@ -2,6 +2,26 @@
 
 Este servidor controla Windows, no el hipervisor. No admite invitados Linux: usa PowerShell y las API de escritorio de Windows.
 
+## Instalar en otro Windows
+
+El **agente** puede estar en Windows, Linux o macOS. Ejecuta estos comandos **en el Windows que quieres controlar**, desde esta carpeta, en una sesión iniciada con Python 3.11+:
+
+```powershell
+$env:WINDOWS_CONTROL_HOME = Join-Path $env:LOCALAPPDATA "windows-control-mcp"
+$env:WINDOWS_CONTROL_HOST = "127.0.0.1"
+$env:WINDOWS_CONTROL_SHARED_EVIDENCE = Join-Path $env:WINDOWS_CONTROL_HOME "evidence"
+py -3 -m venv "$env:WINDOWS_CONTROL_HOME\venv"
+$python = Join-Path $env:WINDOWS_CONTROL_HOME "venv\Scripts\python.exe"
+& $python -m pip install -r requirements.txt
+# Solo la primera vez. El modo 'x' protege un token ya existente.
+& $python -c "import os,secrets; from pathlib import Path; (Path(os.environ['WINDOWS_CONTROL_HOME'])/'token.txt').open('x', encoding='utf-8').write(secrets.token_urlsafe(32))"
+& $python server.py
+```
+
+Por defecto el puerto es `8765` (`WINDOWS_CONTROL_PORT` lo cambia). Usa `http://127.0.0.1:8765/mcp` con el token del archivo. Si el cliente está en otro equipo, abre un túnel hacia ese puerto o selecciona la IP privada del invitado en `WINDOWS_CONTROL_HOST` y permite la conexión solo desde el host autorizado. En el [kit](../mcp-portatil/README.md#conectar-otro-cliente-a-una-vm-existente), `MCP_GUEST_TOKEN_FILE` apunta a una **copia privada en el cliente**. El registro queda en `$env:WINDOWS_CONTROL_HOME\server.log`. Los valores antiguos siguen siendo los predeterminados para instalaciones existentes.
+
+## Ejemplo del despliegue original
+
 Servidor MCP que corre **dentro** de Windows Server 2019, en la sesión interactiva
 del usuario `Administrador`. OpenCode (host) se conecta por HTTP y obtiene control
 nativo: PowerShell, archivos, servicios, portapapeles, capturas y ratón/teclado.

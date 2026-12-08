@@ -2,20 +2,40 @@
 """MCP VMware — servidor de herramientas para Workstation/Fusion.
 
 Protocolo: JSON-RPC 2.0 por stdio (MCP). Sin dependencias externas (solo stdlib).
-Requiere: vmrun en PATH o VMRUN. Las operaciones de invitado requieren VMware Tools.
+Requiere: vmrun de Workstation o Fusion. Las operaciones de invitado requieren VMware Tools.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
 from pathlib import Path
 
-VMRUN = os.environ.get("VMRUN", "vmrun")
+def find_vmrun():
+    configured = os.environ.get("VMRUN") or os.environ.get("VMRUN_PATH")
+    if configured:
+        return configured
+    on_path = shutil.which("vmrun")
+    if on_path:
+        return on_path
+    if sys.platform == "darwin":
+        folders = [Path("/Applications"), Path.home() / "Applications"]
+        candidates = [p / "VMware Fusion.app/Contents/Library/vmrun" for p in folders]
+    elif os.name == "nt":
+        folders = [os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")]
+        candidates = [Path(p) / "VMware/VMware Workstation/vmrun.exe" for p in folders if p]
+    else:
+        candidates = [Path("/usr/bin/vmrun")]
+    return next((str(p) for p in candidates if p.is_file()), "vmrun")
+
+
+VMRUN = find_vmrun()
 HOST_TYPE = os.environ.get("VMWARE_HOST_TYPE", "fusion" if sys.platform == "darwin" else "ws")
 defaults = ["Documents/Virtual Machines"] if os.name == "nt" else (
-    ["Virtual Machines.localized", "Virtual Machines"] if sys.platform == "darwin" else ["Escritorio/VMs", "vmware"])
+    ["Virtual Machines.localized", "Virtual Machines", "Documents/Virtual Machines.localized",
+     "Documents/Virtual Machines"] if sys.platform == "darwin" else ["Escritorio/VMs", "vmware"])
 VMS_DIR = Path(os.environ.get("VMWARE_VMS_DIR") or next(
     (Path.home() / d for d in defaults if (Path.home() / d).is_dir()), Path.home() / defaults[0]))
 SCREENSHOT_DIR = os.environ.get("VMWARE_SCREENSHOT_DIR", os.path.join(tempfile.gettempdir(), "mcp-portatil-vmware"))
@@ -34,7 +54,7 @@ def vmrun(*args, timeout=120):
         err = (p.stderr or "").strip()
         return p.returncode == 0 and not out.lower().startswith("error"), out or err
     except FileNotFoundError:
-        return False, "vmrun no encontrado en PATH"
+        return False, "vmrun no encontrado. Instala Workstation/Fusion o define VMRUN con su ruta."
     except subprocess.TimeoutExpired:
         return False, f"timeout de vmrun tras {timeout}s"
 
@@ -48,7 +68,7 @@ def vmrun_guest(*args, timeout=120):
 
 def find_vmx(name):
     """Busca el .vmx de una VM por nombre de carpeta (o ruta directa)."""
-    if os.path.isfile(name) and name.endswith(".vmx"):
+    if os.path.isfile(name) and name.lower().endswith(".vmx"):
         return name
     return next((str(p) for p in inventory() if p.stem.casefold() == name.casefold()), None)
 
@@ -67,8 +87,8 @@ def running_vms():
     paths = set()
     for line in out.splitlines():
         line = line.strip()
-        if line.endswith(".vmx"):
-            paths.add(line)
+        if line.lower().endswith(".vmx"):
+            paths.add(Path(line))
     return paths
 
 
@@ -76,7 +96,7 @@ def list_vms():
     vms = []
     running = running_vms()
     for vmx in inventory():
-        state = "encendida" if str(vmx) in running else "apagada"
+        state = "encendida" if vmx in running else "apagada"
         vms.append({"nombre": vmx.stem, "estado": state})
     return vms
 
@@ -156,7 +176,7 @@ def call_tool(name, args):
         vmx = find_vmx(vm)
         if not vmx:
             return f"VM no encontrada: {vm}", True
-        state = "encendida" if vmx in running_vms() else "apagada"
+        state = "encendida" if Path(vmx) in running_vms() else "apagada"
         return state, False
 
     if name == "vm_start":
@@ -212,8 +232,10 @@ def handle(req):
     params = req.get("params") or {}
 
     if method == "initialize":
+        versions = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+        requested = params.get("protocolVersion")
         result = {
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": requested if requested in versions else versions[0],
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "mcp-vmware-linux", "version": "1.0.0"},
         }

@@ -1,19 +1,47 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { desktop, serveHttp, vmware } from './native.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const require = createRequire(import.meta.url);
-const ids = ['playwright', 'cisco-pt-mcp', 'windows-control-mcp', 'vmware'];
+const defaults = ['playwright', 'cisco-pt-mcp', 'windows-control-mcp', 'vmware'];
+const ids = [...defaults, 'desktop', 'vmware-visual-mcp'];
 const env = process.env;
+const vmEnv = ['MCP_PYTHON', 'VMRUN', 'VMRUN_PATH', 'VMWARE_HOST_TYPE', 'VMWARE_VMS_DIR',
+  'VMWARE_SCREENSHOT_DIR', 'VMWARE_GUEST_USER', 'VMWARE_GUEST_PASS'];
+const serverEnv = {
+  desktop: ['MCP_DESKTOP_BIN', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS',
+    'AT_SPI_BUS_ADDRESS', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK', 'XDG_RUNTIME_DIR',
+    'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'COMPUTER_USE_LINUX_INDICATOR', 'COMPUTER_USE_LINUX_INDICATOR_BIN'],
+  vmware: vmEnv,
+  'vmware-visual-mcp': ['MCP_PYTHON', 'VMRUN_PATH', 'VM_USER', 'VM_PASS', 'VMX_PATH'],
+  'windows-control-mcp': ['MCP_GUEST_URL', 'MCP_GUEST_TOKEN_FILE', 'MCP_GUEST_DIR', 'MCP_GUEST_TOKEN',
+    'GUEST_MCP_URL', 'GUEST_MCP_TOKEN'],
+  playwright: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_MCP_EXECUTABLE_PATH', 'PLAYWRIGHT_MCP_OUTPUT_DIR'],
+  'cisco-pt-mcp': ['PT_MCP_PORT', 'PT_MCP_TOKEN', 'PT_MCP_TIMEOUT_MS'],
+};
+const envPrefixes = { desktop: 'COMPUTER_USE_LINUX_', vmware: 'VMWARE_', playwright: 'PLAYWRIGHT_',
+  'windows-control-mcp': 'MCP_GUEST_', 'cisco-pt-mcp': 'PT_MCP_' };
+function envNames(id) {
+  const prefix = envPrefixes[id];
+  const extra = Object.keys(env).filter(key => (prefix && key.startsWith(prefix)) ||
+    (id === 'desktop' && (key.startsWith('WINDOWS_MCP_') || key.startsWith('PEEKABOO_'))));
+  return [...new Set([...serverEnv[id], ...extra])];
+}
+function childEnv(id) {
+  const names = new Set(envNames(id));
+  return Object.fromEntries(Object.entries(env).filter(([key]) => names.has(key) ||
+    /^(XDG_.*|LANG|LC_.*|LOCALAPPDATA|PROGRAMFILES(\(X86\))?|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TMP(DIR)?|TEMP|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)$/i.test(key)));
+}
 const print = value => console.log(JSON.stringify(value, null, 2));
-const help = `mcp-ia config <json|vscode|codex|opencode> [servidor ...]
+const help = `mcp-ia config [opencode|json|vscode|codex] [servidor ...]
 mcp-ia serve <servidor>
+mcp-ia http <servidor> [puerto]  (Streamable HTTP en 127.0.0.1; requiere uv y MCP_PROXY_AUTH_TOKEN)
 mcp-ia list <servidor>
 mcp-ia list-names <servidor>
 mcp-ia call <servidor> <herramienta> [objeto JSON o - para stdin]
@@ -26,8 +54,8 @@ function server(id) {
   return id;
 }
 
-function config(format, selected) {
-  const names = selected.length ? [...new Set(selected.map(server))] : ids;
+function config(format = 'opencode', selected) {
+  const names = selected.length ? [...new Set(selected.map(server))] : defaults;
   const entries = names.map(id => [id, { command: process.execPath, args: [script, 'serve', id] }]);
   const servers = Object.fromEntries(entries);
   if (format === 'json') return print({ mcpServers: servers });
@@ -35,7 +63,10 @@ function config(format, selected) {
     servers: Object.fromEntries(entries.map(([id, e]) => [id, { type: 'stdio', ...e }]))
   });
   if (format === 'codex') {
-    return console.log(entries.map(([id, e]) => `[mcp_servers.${id}]\ncommand = ${JSON.stringify(e.command)}\nargs = ${JSON.stringify(e.args)}`).join('\n\n'));
+    return console.log(entries.map(([id, e]) => [
+      `[mcp_servers.${id}]`, `command = ${JSON.stringify(e.command)}`, `args = ${JSON.stringify(e.args)}`,
+      `env_vars = ${JSON.stringify(envNames(id))}`, 'startup_timeout_sec = 60',
+    ].join('\n')).join('\n\n'));
   }
   if (format === 'opencode') return print({
     $schema: 'https://opencode.ai/config.json',
@@ -50,12 +81,18 @@ function guestSettings() {
   const legacy = join(homedir(), '.local', 'share', 'mcp', 'guest-vmware-mcp');
   const folder = env.MCP_GUEST_DIR || (existsSync(home) || process.platform !== 'linux' ? home : legacy);
   if (!isAbsolute(folder)) throw new Error('MCP_GUEST_DIR debe ser una ruta absoluta.');
+  // La plantilla manual usa otro par de nombres. No mezclar tokens y destinos de ambos perfiles.
+  const hasKitSettings = env.MCP_GUEST_URL || env.MCP_GUEST_DIR || env.MCP_GUEST_TOKEN || env.MCP_GUEST_TOKEN_FILE;
+  const useManualProfile = !hasKitSettings && Boolean(env.GUEST_MCP_URL);
+  const address = useManualProfile ? env.GUEST_MCP_URL : env.MCP_GUEST_URL;
+  const inlineToken = useManualProfile ? env.GUEST_MCP_TOKEN : env.MCP_GUEST_TOKEN;
   let url;
-  if (env.MCP_GUEST_URL) {
-    url = new URL(env.MCP_GUEST_URL);
+  if (address) {
+    url = new URL(address);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-      throw new Error('MCP_GUEST_URL debe ser una URL HTTP(S) sin credenciales.');
-    if (!env.MCP_GUEST_TOKEN && !env.MCP_GUEST_TOKEN_FILE)
+      throw new Error('La URL del invitado debe ser HTTP(S) sin credenciales.');
+    if (useManualProfile && !inlineToken) throw new Error('GUEST_MCP_URL requiere GUEST_MCP_TOKEN.');
+    if (!inlineToken && !env.MCP_GUEST_TOKEN_FILE)
       throw new Error('Indica MCP_GUEST_TOKEN_FILE o MCP_GUEST_TOKEN para esa URL.');
   } else {
     const ipFile = join(folder, 'last_ip.txt');
@@ -66,7 +103,7 @@ function guestSettings() {
   }
   const file = env.MCP_GUEST_TOKEN_FILE || join(folder, 'token.txt');
   if (!isAbsolute(file)) throw new Error('MCP_GUEST_TOKEN_FILE debe ser una ruta absoluta.');
-  const token = (env.MCP_GUEST_TOKEN || readFileSync(file, 'utf8')).trim();
+  const token = (inlineToken || readFileSync(file, 'utf8')).trim();
   if (!token || /[\r\n]/.test(token)) throw new Error('Token del invitado vacío o inválido.');
   return { url, token };
 }
@@ -113,17 +150,8 @@ async function guest() {
 
 async function serve(id) {
   if (id === 'windows-control-mcp') return guest();
-  if (id === 'vmware') {
-    const python = env.MCP_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-    const child = spawn(python, [join(dirname(script), 'vmware', 'server.py')], {
-      stdio: 'inherit', env: { ...env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
-    });
-    process.once('SIGTERM', () => child.kill());
-    process.once('SIGINT', () => child.kill());
-    child.once('error', () => { console.error('Falta Python 3: configura MCP_PYTHON.'); process.exitCode = 1; });
-    child.once('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
-    return;
-  }
+  if (id === 'vmware' || id === 'vmware-visual-mcp') return vmware(id === 'vmware-visual-mcp');
+  if (id === 'desktop') return desktop();
   if (id === 'cisco-pt-mcp') {
     env.PT_MCP_TIMEOUT_MS ??= '62000';
     process.stdin.once('end', () => process.exit(0));
@@ -170,15 +198,9 @@ async function clientCommand(op, id, tool, raw) {
   }
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
-  const pass = Object.fromEntries(Object.entries(env).filter(([k]) =>
-    /^(XDG_.*|LOCALAPPDATA|TMP(DIR)?|TEMP|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS)$/i.test(k)
-    || (id === 'windows-control-mcp' && k.startsWith('MCP_GUEST_'))
-    || (id === 'vmware' && /^(MCP_PYTHON|VMWARE_.*|VMRUN)$/.test(k))
-    || (id === 'playwright' && k.startsWith('PLAYWRIGHT_'))
-    || (id === 'cisco-pt-mcp' && k.startsWith('PT_MCP_'))));
   const client = new Client({ name: 'mcp-ia', version: '1.0.0' });
   try {
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [script, 'serve', id], env: pass }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [script, 'serve', id], env: childEnv(id) }));
     if (op === 'list' || op === 'list-names') {
       const tools = [];
       let cursor;
@@ -203,6 +225,11 @@ try {
   if (!op || op === '--help' || op === '-h') console.log(help);
   else if (op === 'config') config(id, args);
   else if (op === 'serve') await serve(server(id));
+  else if (op === 'http') {
+    const name = server(id);
+    if (args.length > 1) throw new Error(help);
+    await serveHttp(name, args[0] ?? '8766', childEnv(name));
+  }
   else if (['list','list-names','call','call-compact'].includes(op)) await clientCommand(op, server(id), ...args);
   else throw new Error(help);
 } catch (error) {
