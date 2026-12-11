@@ -38,5 +38,25 @@ del repositorio, ejecuta `fish playwright-mcp/guardar-token.fish`. Puedes pegar
 el valor solo o la línea `PLAYWRIGHT_MCP_EXTENSION_TOKEN=…`. Si OpenCode ya está
 abierto, usa `/reload` antes de activar `playwright` en `/mcps`.
 
+### Usar Firefox del sistema en Linux
+
+En `mcp.servers.playwright.command`, conserva Node y `@playwright/mcp/cli.js`.
+Sustituye los argumentos de Brave o Chrome por estos y quita el token de la extensión de esa entrada:
+
+```json
+["--browser", "moz-firefox", "--executable-path", "/usr/bin/firefox", "--user-data-dir", "/ruta/privada/al/perfil"]
+```
+
+Usa la ruta de tu Firefox y una carpeta privada con ruta absoluta para el perfil de Playwright.
+El MCP abre una ventana de Firefox con ese perfil y lo reutiliza entre ejecuciones.
+Para iniciar sesión en Gmail manualmente, desconecta el MCP y abre el mismo perfil en Firefox normal:
+
+```sh
+firefox --new-instance --profile "/ruta/privada/al/perfil" --new-window "https://mail.google.com/mail/u/0/"
+```
+
+Una vez en la bandeja de entrada, cierra esa ventana **sin cerrar la sesión de Google**.
+Ya puedes volver a conectar el MCP: Firefox necesita que el perfil esté libre para abrirlo.
+
 ## Reducir tokens
 El paquete oficial no se modifica. Usa solo el servidor de navegador para tareas web, evita capturas repetidas, consulta elementos concretos y verifica el resultado. En el kit portátil, `mcp-ia list-names playwright` evita esquemas innecesarios y `mcp-ia call-compact playwright <herramienta> <args>` conserva el resultado completo localmente y devuelve un resumen sin base64. No habilites otros MCP innecesarios en la sesión. Para mantener páginas abiertas, usa un cliente persistente; las llamadas de terminal son independientes.
