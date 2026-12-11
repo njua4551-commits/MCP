@@ -1,0 +1,8 @@
+{
+  "name": "opencode-local-mcp-disconnect",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./tui": "./tui.ts"
+  }
+}

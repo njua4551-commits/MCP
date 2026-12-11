@@ -15,7 +15,8 @@ Para **Cisco**, abre Packet Tracer y [conecta el puente](mcp-portatil/cisco/READ
 
 Si abres OpenCode **en la raíz de este repositorio**, [opencode.jsonc](opencode.jsonc)
 ya contiene las seis entradas del kit, desactivadas. Tras instalar los requisitos,
-activa la que necesites en `/mcps`. Para otros proyectos usa la configuración
+activa la que necesites en `/mcps`. Si enciendes `playwright`, vuelve a aparecer
+apagado al cerrar y reabrir la terminal de OpenCode. Para otros proyectos usa la configuración
 generada con rutas absolutas. [Claude, Codex, Cursor, VS Code y otros clientes](mcp-portatil/README.md#conectar-un-cliente) · [Conectar desde otro equipo por HTTP](mcp-portatil/README.md#clientes-http-y-otro-equipo).
 
 ## Qué hace cada MCP

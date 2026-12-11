@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "plugins": ["./opencode-plugins/mcp-disconnect"],
   "permissions": [
     { "action": "github_push_files", "resource": "*", "effect": "ask" },
     { "action": "github_create_branch", "resource": "*", "effect": "ask" },
