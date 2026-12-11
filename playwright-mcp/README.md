@@ -2,7 +2,7 @@
 
 Este MCP **no es código propio**: es el paquete oficial de Playwright
 ([`@playwright/mcp`](https://github.com/microsoft/playwright-mcp)), instalado
-globalmente con npm. Por eso aquí solo se versiona la configuración, no el código.
+globalmente con npm. Aquí se mantiene la configuración y el asistente para guardar el token.
 
 ## Instalación
 
@@ -24,6 +24,19 @@ Usa `npm root -g` para encontrar la ruta a `@playwright/mcp/cli.js` y ajusta
 también la carpeta de `--output-dir`. Comprueba el registro con `opencode mcp list`.
 
 Si prefieres Chromium sin abrir Chrome, sigue la [instalación rápida del kit](../README.md#instalación-rápida-del-kit-en-opencode).
+
+### Usar las pestañas de Brave en Linux
+
+Instala **Playwright Extension** en el perfil de Brave que quieras usar. En la entrada
+`mcp.servers.playwright` de OpenCode, inicia `@playwright/mcp/cli.js` con
+`--extension --executable-path /usr/bin/brave` (ajusta la ruta según `command -v brave`).
+Configura `environment.PLAYWRIGHT_MCP_EXTENSION_TOKEN` como
+`"{file:~/.config/opencode/playwright-extension.token}"` y `disabled` como `true`.
+
+Haz clic en el icono de la extensión, copia el valor de **Token** y, desde la raíz
+del repositorio, ejecuta `fish playwright-mcp/guardar-token.fish`. Puedes pegar
+el valor solo o la línea `PLAYWRIGHT_MCP_EXTENSION_TOKEN=…`. Si OpenCode ya está
+abierto, usa `/reload` antes de activar `playwright` en `/mcps`.
 
 ## Reducir tokens
 El paquete oficial no se modifica. Usa solo el servidor de navegador para tareas web, evita capturas repetidas, consulta elementos concretos y verifica el resultado. En el kit portátil, `mcp-ia list-names playwright` evita esquemas innecesarios y `mcp-ia call-compact playwright <herramienta> <args>` conserva el resultado completo localmente y devuelve un resumen sin base64. No habilites otros MCP innecesarios en la sesión. Para mantener páginas abiertas, usa un cliente persistente; las llamadas de terminal son independientes.
