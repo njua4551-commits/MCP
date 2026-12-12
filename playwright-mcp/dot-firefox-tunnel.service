@@ -1,0 +1,16 @@
+[Unit]
+Description=Túnel privado de Firefox para Dot (ChatGPT)
+Documentation=file:%h/Proyectos/MCP/playwright-mcp/README.md
+After=graphical-session.target
+Wants=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/sh -c 'key="$(/usr/bin/secret-tool lookup application openai-tunnel-client profile dot-firefox)" || exit 1; CONTROL_PLANE_API_KEY="$key" exec /home/enoc/.local/bin/tunnel-client run --profile dot-firefox'
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

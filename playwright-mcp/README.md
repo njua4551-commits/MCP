@@ -58,5 +58,39 @@ firefox --new-instance --profile "/ruta/privada/al/perfil" --new-window "https:/
 Una vez en la bandeja de entrada, cierra esa ventana **sin cerrar la sesión de Google**.
 Ya puedes volver a conectar el MCP: Firefox necesita que el perfil esté libre para abrirlo.
 
+## Usar el Firefox local desde ChatGPT (Dot)
+
+El túnel privado de OpenAI permite que un complemento MCP personal de ChatGPT
+hable con este equipo sin exponer nada a internet y sin gastar tareas de Codex.
+
+```
+Dot (chatgpt.com) → túnel privado → tunnel-client → dot-stdio.mjs
+                                                      └── @playwright/mcp → Firefox
+```
+
+- `dot-stdio.mjs` lanza Playwright MCP con `--browser moz-firefox`,
+  `--executable-path /usr/bin/firefox`, el perfil persistente de OpenCode y
+  `--shared-browser-context`, así Dot y OpenCode comparten una sola sesión de
+  Firefox (pestañas, cookies e inicios de sesión).
+- Oculta `browser_run_code_unsafe` y quita el parámetro `filename` de
+  `browser_find`, `browser_snapshot` y `browser_take_screenshot`, para que Dot
+  reciba capturas y snapshots inline y no escriba archivos por ruta.
+- Variables opcionales: `PLAYWRIGHT_MCP_CLI`, `PLAYWRIGHT_USER_DATA_DIR`,
+  `PLAYWRIGHT_FIREFOX` y `PLAYWRIGHT_EXCLUDED_TOOLS`.
+
+Perfil de túnel: `~/.config/tunnel-client/dot-firefox.yaml` (la clave se lee de
+`CONTROL_PLANE_API_KEY`, guardada en el llavero con
+`secret-tool lookup application openai-tunnel-client profile dot-firefox`).
+
+```sh
+systemctl --user status dot-firefox-tunnel.service
+systemctl --user restart dot-firefox-tunnel.service
+curl -s http://127.0.0.1:8080/readyz   # ready
+```
+
+El servicio vive en `dot-firefox-tunnel.service` (cópialo a
+`~/.config/systemd/user/`). No abras Firefox con el perfil de Playwright
+mientras el servicio esté activo: es el dueño de la ventana.
+
 ## Reducir tokens
 El paquete oficial no se modifica. Usa solo el servidor de navegador para tareas web, evita capturas repetidas, consulta elementos concretos y verifica el resultado. En el kit portátil, `mcp-ia list-names playwright` evita esquemas innecesarios y `mcp-ia call-compact playwright <herramienta> <args>` conserva el resultado completo localmente y devuelve un resumen sin base64. No habilites otros MCP innecesarios en la sesión. Para mantener páginas abiertas, usa un cliente persistente; las llamadas de terminal son independientes.
