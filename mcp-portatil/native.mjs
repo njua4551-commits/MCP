@@ -37,7 +37,7 @@ function launch(command, args, hint, env = process.env) {
 export function desktop() {
   const backends = {
     linux: ['computer-use-linux', 'mcp', [userBin, join(homedir(), '.cargo', 'bin')]],
-    win32: ['windows-mcp', 'serve', [userBin]],
+    win32: ['windows-mcp', 'serve', [join(kit, '..', '.venv', 'Scripts'), userBin]],
     darwin: ['peekaboo', 'mcp', ['/opt/homebrew/bin', '/usr/local/bin']],
   };
   const backend = backends[process.platform];
@@ -48,7 +48,37 @@ export function desktop() {
   const hint = `No se pudo iniciar ${name}. Instálalo en este equipo o indica su ruta con MCP_DESKTOP_BIN.`;
   const command = override || findExecutable(name, dirs);
   if (!command) throw new Error(hint);
-  launch(command, [arg], hint);
+  launch(command, [arg], hint, windows ? {
+    ...process.env, PYTHONUTF8: '1', ANONYMIZED_TELEMETRY: 'false',
+  } : process.env);
+}
+
+export function pythonServer(script, args = [], python = process.env.MCP_PYTHON, env = {}) {
+  const launcherArgs = [];
+  if (!python && windows) {
+    python = findExecutable('py');
+    if (python) launcherArgs.push('-3');
+  }
+  launch(python || (windows ? 'python' : 'python3'), [...launcherArgs, script, ...args],
+    'No se pudo iniciar Python 3. Revisa MCP_PYTHON.', {
+      ...process.env, ...env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8',
+    });
+}
+
+export function workspace() {
+  const bin = windows ? join(kit, '..', 'bin', 'agent-workspace-windows.exe') : '';
+  const executable = process.env.MCP_WORKSPACE_BIN || (existsSync(bin) ? bin : undefined);
+  if (executable && !isAbsolute(executable)) throw new Error('MCP_WORKSPACE_BIN debe ser una ruta absoluta.');
+  pythonServer(join(kit, 'workspace.py'), [], undefined, executable ? { MCP_WORKSPACE_BIN: executable } : {});
+}
+
+export function windowsControl() {
+  if (!windows) throw new Error('El control local requiere Windows.');
+  const dir = join(kit, '..', 'windows-control-mcp');
+  const script = join(dir, 'server.py');
+  if (!existsSync(script)) throw new Error('Falta windows-control-mcp/server.py del repositorio completo.');
+  const venv = join(dir, '.venv', 'Scripts', 'python.exe');
+  pythonServer(script, ['--stdio'], process.env.MCP_WINDOWS_PYTHON || (existsSync(venv) ? venv : undefined));
 }
 
 export function vmware(visual) {
@@ -62,16 +92,7 @@ export function vmware(visual) {
     const venv = join(dir, '.venv', 'Scripts', 'python.exe');
     if (!python && existsSync(venv)) python = venv;
   }
-  const args = [];
-  if (!python && windows) {
-    // Preferir el lanzador de Python 3 al alias de Microsoft Store.
-    python = findExecutable('py');
-    if (python) args.push('-3');
-  }
-  python ||= windows ? 'python' : 'python3';
-  launch(python, [...args, script], 'No se pudo iniciar Python 3. Revisa MCP_PYTHON.', {
-    ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8',
-  });
+  pythonServer(script, [], python);
 }
 
 export async function serveHttp(id, port, serverEnv) {

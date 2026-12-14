@@ -5,12 +5,16 @@ import { isIP } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { desktop, serveHttp, vmware } from './native.mjs';
+import { desktop, serveHttp, vmware, windowsControl, workspace } from './native.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const require = createRequire(import.meta.url);
 const defaults = ['playwright', 'cisco-pt-mcp', 'windows-control-mcp', 'vmware'];
-const ids = [...defaults, 'desktop', 'vmware-visual-mcp', 'github'];
+const osName = { win32: 'windows', linux: 'linux' }[process.platform];
+const real = osName ? `${osName}-real` : 'desktop';
+const virtual = osName && `${osName}-virtual`;
+const all = [...defaults, 'github', real, ...(virtual ? [virtual] : [])];
+const ids = [...new Set([...all, 'desktop', 'vmware-visual-mcp'])];
 const env = process.env;
 const vmEnv = ['MCP_PYTHON', 'VMRUN', 'VMRUN_PATH', 'VMWARE_HOST_TYPE', 'VMWARE_VMS_DIR', 'VMWARE_COMPACT',
   'VMWARE_SCREENSHOT_DIR', 'VMWARE_GUEST_USER', 'VMWARE_GUEST_PASS'];
@@ -21,14 +25,16 @@ const serverEnv = {
     'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'COMPUTER_USE_LINUX_INDICATOR', 'COMPUTER_USE_LINUX_INDICATOR_BIN'],
   vmware: vmEnv,
   'vmware-visual-mcp': ['MCP_PYTHON', 'VMRUN_PATH', 'VM_USER', 'VM_PASS', 'VMX_PATH'],
-  'windows-control-mcp': ['MCP_GUEST_URL', 'MCP_GUEST_TOKEN_FILE', 'MCP_GUEST_DIR', 'MCP_GUEST_TOKEN',
+  'windows-control-mcp': ['MCP_PYTHON', 'MCP_WINDOWS_PYTHON', 'WINDOWS_CONTROL_HOME', 'MCP_GUEST_URL', 'MCP_GUEST_TOKEN_FILE', 'MCP_GUEST_DIR', 'MCP_GUEST_TOKEN',
     'GUEST_MCP_URL', 'GUEST_MCP_TOKEN'],
   playwright: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_MCP_EXECUTABLE_PATH', 'PLAYWRIGHT_MCP_OUTPUT_DIR'],
   'cisco-pt-mcp': ['PT_MCP_PORT', 'PT_MCP_TOKEN', 'PT_MCP_TIMEOUT_MS', 'PT_MCP_NETWORK_VIEW'],
 };
+if (virtual) serverEnv[virtual] = ['MCP_PYTHON', 'MCP_WORKSPACE_BIN'];
 const envPrefixes = { desktop: 'COMPUTER_USE_LINUX_', vmware: 'VMWARE_', playwright: 'PLAYWRIGHT_',
   'windows-control-mcp': 'MCP_GUEST_', 'cisco-pt-mcp': 'PT_MCP_' };
 function envNames(id) {
+  if (id === real) id = 'desktop';
   const prefix = envPrefixes[id];
   const extra = Object.keys(env).filter(key => (prefix && key.startsWith(prefix)) ||
     (id === 'desktop' && (key.startsWith('WINDOWS_MCP_') || key.startsWith('PEEKABOO_'))));
@@ -40,7 +46,7 @@ function childEnv(id) {
     /^(XDG_.*|LANG|LC_.*|LOCALAPPDATA|PROGRAMFILES(\(X86\))?|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TMP(DIR)?|TEMP|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)$/i.test(key)));
 }
 const print = value => console.log(JSON.stringify(value, null, 2));
-const help = `mcp-ia config [opencode|json|vscode|codex] [servidor ...]
+const help = `mcp-ia config [opencode|json|vscode|codex] [all | servidor ...]
 mcp-ia serve <servidor>
 mcp-ia http <servidor> [puerto]  (Streamable HTTP en 127.0.0.1; requiere uv y MCP_PROXY_AUTH_TOKEN)
 mcp-ia list <servidor>
@@ -56,7 +62,8 @@ function server(id) {
 }
 
 function config(format = 'opencode', selected) {
-  const names = selected.length ? [...new Set(selected.map(server))] : defaults;
+  const suite = selected.length === 1 && selected[0] === 'all';
+  const names = suite ? all : selected.length ? [...new Set(selected.map(server))] : defaults;
   const entries = names.map(id => [id, { command: process.execPath, args: [script, 'serve', id] }]);
   const servers = Object.fromEntries(entries);
   if (format === 'json') return print({ mcpServers: servers });
@@ -69,10 +76,24 @@ function config(format = 'opencode', selected) {
       `env_vars = ${JSON.stringify(envNames(id))}`, 'startup_timeout_sec = 60',
     ].join('\n')).join('\n\n'));
   }
-  if (format === 'opencode') return print({
-    $schema: 'https://opencode.ai/config.json',
-    mcp: { servers: Object.fromEntries(entries.map(([id, e]) => [id, { type: 'local', command: [e.command, ...e.args] }])) }
-  });
+  if (format === 'opencode') {
+    const settings = { $schema: 'https://opencode.ai/config.json', mcp: { servers: {} } };
+    if (suite) {
+      settings.permissions = ['push_files', 'create_branch', 'create_pull_request', 'merge_pull_request', 'actions_run_trigger']
+        .map(name => ({ action: `github_${name}`, resource: '*', effect: 'ask' }));
+    }
+    for (const [id, e] of entries) {
+      const item = { type: 'local', command: [e.command, ...e.args] };
+      if (suite) {
+        Object.assign(item, { disabled: true, codemode: true, protocol: 'legacy' });
+        if (id === 'windows-control-mcp' || id === 'windows-real') item.timeout = { startup: 60000 };
+        if (id === 'vmware') item.environment = { VMWARE_COMPACT: '1' };
+        if (id === 'cisco-pt-mcp') item.environment = { PT_MCP_NETWORK_VIEW: 'topology' };
+      }
+      settings.mcp.servers[id] = item;
+    }
+    return print(settings);
+  }
   throw new Error(help);
 }
 
@@ -129,13 +150,18 @@ function chromiumExecutable() {
 }
 
 async function serve(id) {
+  // Una URL o carpeta explícita siempre selecciona el invitado, nunca el host.
+  if (id === 'windows-control-mcp' && process.platform === 'win32' &&
+      !serverEnv[id].some(k => k.includes('GUEST') && env[k]) &&
+      !existsSync(join(homedir(), '.mcp-portatil', 'last_ip.txt'))) return windowsControl();
   if (id === 'windows-control-mcp' || id === 'github') {
     const settings = id === 'github' ? undefined : guestSettings();
     const { serveRemote } = await import('./remote.mjs');
     return serveRemote(settings);
   }
   if (id === 'vmware' || id === 'vmware-visual-mcp') return vmware(id === 'vmware-visual-mcp');
-  if (id === 'desktop') return desktop();
+  if (id === 'desktop' || id === real) return desktop();
+  if (id === virtual) return workspace();
   if (id === 'cisco-pt-mcp') {
     env.PT_MCP_TIMEOUT_MS ??= '62000';
     process.stdin.once('end', () => process.exit(0));
@@ -144,7 +170,8 @@ async function serve(id) {
   const cli = join(dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js');
   const browser = chromiumExecutable();
   const output = env.PLAYWRIGHT_MCP_OUTPUT_DIR || join(tmpdir(), 'mcp-portatil', 'playwright');
-  process.argv = [process.execPath, cli, '--headless', '--isolated', '--executable-path', browser, '--output-dir', output];
+  process.argv = [process.execPath, cli, '--headless', '--isolated', '--executable-path', browser, '--output-dir', output,
+    '--snapshot-mode', 'none', '--codegen', 'none', '--console-level', 'error'];
   require(cli);
 }
 

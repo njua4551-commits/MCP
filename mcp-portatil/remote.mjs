@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -20,7 +21,9 @@ const guestFields = new Map([
 ]);
 
 function githubSettings() {
-  const file = process.env.MCP_GITHUB_TOKEN_FILE;
+  const fallback = join(homedir(), '.config', 'opencode', 'github-mcp.token');
+  const file = process.env.MCP_GITHUB_TOKEN_FILE ||
+    (!process.env.GITHUB_PERSONAL_ACCESS_TOKEN && process.platform === 'win32' && existsSync(fallback) ? fallback : undefined);
   if (file && !isAbsolute(file)) throw new Error('MCP_GITHUB_TOKEN_FILE debe ser una ruta absoluta.');
   const token = (file ? readFileSync(file, 'utf8') : process.env.GITHUB_PERSONAL_ACCESS_TOKEN)?.trim();
   if (!token || /[\r\n]/.test(token)) throw new Error('Configura MCP_GITHUB_TOKEN_FILE o GITHUB_PERSONAL_ACCESS_TOKEN.');

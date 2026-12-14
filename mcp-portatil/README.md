@@ -16,6 +16,30 @@ Chromium solo es necesario para Playwright. En Linux sin bibliotecas de navegado
 
 Para habilitar el comando corto `mcp-ia` desde cualquier directorio: `npm link` (o usa `node` y la ruta completa a `mcp.mjs`).
 
+## Perfil de siete MCP
+
+Desde el repositorio completo, con Node.js 22+ y `uv` en Windows x64:
+
+```powershell
+.\mcp-portatil\install-windows.ps1
+```
+
+Instala Chromium, Windows-MCP 0.9.1 (Python 3.14), el control local (Python 3.13) y [agent-workspace-windows 0.3.0](https://github.com/agent-sh/agent-workspace-windows/releases/tag/v0.3.0) con SHA-256 comprobado. Escribe `%USERPROFILE%\.config\opencode\opencode.jsonc` si no hay configuración; si ya existe, genera `mcp-portatil\opencode.windows.generated.json` para integrar `mcp.servers` y `permissions`. `-ConfigureOnly` regenera el perfil con dependencias ya instaladas.
+
+En Linux instala [los controladores de escritorio](../computer-use-linux/README.md) y genera las entradas con `node mcp.mjs config opencode all` desde el kit. El perfil `all` de OpenCode deja los siete en activación manual (`/mcps`) y usa Code Mode.
+
+| Función | Linux | Windows |
+|---|---|---|
+| Escritorio oculto | `linux-virtual`: X11 privado | `windows-virtual`: escritorio Win32 privado, sin WSL |
+| Pantalla visible | `linux-real`: computer-use-linux | `windows-real`: Windows-MCP, sesión interactiva |
+| Navegador | `playwright` | Chromium aislado sin ventana; árbol bajo pedido con `browser_snapshot` |
+| GitHub | `github` | Las mismas 14 herramientas. Configura `MCP_GITHUB_TOKEN_FILE` o `GITHUB_PERSONAL_ACCESS_TOKEN`; en Windows también se admite `%USERPROFILE%\.config\opencode\github-mcp.token` |
+| Packet Tracer | `cisco-pt-mcp` | Instala Packet Tracer e importa `cisco\MCP-Bridge.pts` en el equipo donde se ejecuta el MCP |
+| Virtualización | `vmware` | Workstation con `vmrun` en el **host** y `VMWARE_VMS_DIR` si las VM están fuera de `Documents\Virtual Machines`. VMware Tools en un invitado no es Workstation |
+| Control de Windows | `windows-control-mcp` por HTTP autenticado | Local por stdio si no se configuró un invitado. Una configuración remota explícita o `~/.mcp-portatil/last_ip.txt` selecciona el servicio HTTP |
+
+En ambos escritorios privados, OpenCode separa los espacios por sesión. Omite `id` o usa un alias. `workspace_start` requiere `acknowledge_hidden_workspace: true`. En Windows usa `workspace_launch_app` con `command: "notepad.exe"` y `args` separados; en Linux `command: ["programa", "argumento"]`. Usa perfiles propios en aplicaciones de instancia única. En Windows la entrada y el portapapeles del agente son privados; la compatibilidad de controles depende de la aplicación. Prefiere `workspace_list_windows` y `workspace_ui_*`; `workspace_observe` en Windows incluye imagen. `workspace_batch` no captura por defecto. Termina con `workspace_stop`.
+
 ## Conectar un cliente
 
 Genera el formato **en el equipo donde corre el cliente**. El resultado contiene las rutas locales correctas a Node y al kit, sin contraseñas. Fusiona las entradas con el archivo existente; vuelve a generarlas si mueves el kit.
@@ -86,7 +110,7 @@ mcp-ia list-names desktop
 - **`cisco-pt-mcp`**: Packet Tracer y el servidor deben compartir el mismo `localhost`. Lo más rápido: `Extensions → Scripting → Configure PT Script Module → Add` e importa `cisco/MCP-Bridge.pts` (ya trae el módulo, la interfaz y los permisos). Si prefieres montarlo a mano, en `Extensions → Scripting → Edit File Script Module` carga `main.js`, `runcode.js` y `interface/bridge.html` de `cisco/pt-extension/`; guarda y vuelve a abrir el `.pkt`. Después, `Extensions → MCP Bridge`, conecta al puerto `37101`. `pt_status` debe indicar `packetTracerConnected: true`; `listening: true` por sí solo no basta. Si cambias `PT_MCP_PORT` o `PT_MCP_TOKEN`, ajusta también la extensión. `pt_capture` solicita un PNG del lienzo a la API de Packet Tracer; en Windows también puede capturar la ventana.
 - **`vmware`**: se ejecuta en el **host** con Python 3 y `vmrun` de Workstation (Windows/Linux) o Fusion (macOS). Busca `vmrun` en el `PATH` y en las rutas del fabricante. `VMWARE_VMS_DIR` selecciona la carpeta de las máquinas. Puedes fijar `MCP_PYTHON`, `VMRUN` y `VMWARE_HOST_TYPE` (`ws`/`fusion`). `vm_run_cmd` actúa en un invitado Windows con VMware Tools y las credenciales `VMWARE_GUEST_USER` y `VMWARE_GUEST_PASS`.
 - **`vmware-visual-mcp`**: requiere un **host Windows** y el repositorio completo. Sigue los dos [comandos de instalación en PowerShell](../README.md#instalación-manual-en-windows-sin-el-kit) de VMware. El lanzador encuentra ese entorno. En otros hosts usa `vmware` + `desktop` para sus propias ventanas, o el MCP visual de un Windows por HTTP.
-- **`windows-control-mcp`**: el servicio MCP existente debe estar activo en una VM Windows accesible desde el cliente. Para controlar el escritorio, la sesión debe estar desbloqueada. El adaptador usa Streamable HTTP con Bearer y lo presenta a la IA por stdio. En clientes que solo aceptan MCP remoto también puedes registrar directamente la URL del servicio con su cabecera de autenticación.
+- **`windows-control-mcp`**: para un Windows remoto, el servicio debe estar activo en el invitado. El adaptador usa Streamable HTTP con Bearer y lo presenta a la IA por stdio. En el mismo Windows, el modo local usa `server.py --stdio` sin servicio. Para controlar la pantalla visible, la sesión debe estar desbloqueada.
 - **`desktop`**: [instala el controlador nativo](#escritorio-nativo) en el sistema que tiene la sesión gráfica.
 
 ### Consultas compactas

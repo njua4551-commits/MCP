@@ -33,9 +33,12 @@ from mcp.server.fastmcp import FastMCP, Image
 from PIL import ImageGrab
 from starlette.responses import JSONResponse
 
-BASE = Path(os.environ.get("WINDOWS_CONTROL_HOME") or r"C:\opencode-agent")
+STDIO = "--stdio" in sys.argv
+DEFAULT_HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "windows-control-mcp" if STDIO else Path(r"C:\opencode-agent")
+BASE = Path(os.environ.get("WINDOWS_CONTROL_HOME") or DEFAULT_HOME)
 LOCAL_EVIDENCE = BASE / "evidence"
-SHARED_EVIDENCE = Path(os.environ.get("WINDOWS_CONTROL_SHARED_EVIDENCE") or r"\\vmware-host\Shared Folders\iss2")
+SHARED_EVIDENCE = Path(os.environ.get("WINDOWS_CONTROL_SHARED_EVIDENCE") or (
+    LOCAL_EVIDENCE if STDIO else r"\\vmware-host\Shared Folders\iss2"))
 TMP = BASE / "tmp"
 LOG = BASE / "server.log"
 TOKEN_FILE = BASE / "token.txt"
@@ -130,7 +133,7 @@ def _activate(hwnd) -> bool:
 
 def _redirect_output():
     """pythonw no tiene consola: manda stdout/stderr al log con rotación simple."""
-    if "--console" in sys.argv:
+    if STDIO or "--console" in sys.argv:
         return
     try:
         if LOG.exists() and LOG.stat().st_size > 5 * 1024 * 1024:
@@ -307,7 +310,7 @@ def write_file(path: str, content: str, append: bool = False) -> str:
 
 
 @mcp.tool()
-def list_dir(path: str = "C:\\", name_filter: str = "", compact: bool = False,
+def list_dir(path: str = "C:\\", name_filter: str = "", compact: bool = STDIO,
              offset: int = 0, limit: int | None = None) -> str:
     """Filter names before paging. compact: name/type, 60 per page. Partial results: items, total, next_offset. limit=0: all."""
     folder = Path(path)
@@ -399,7 +402,7 @@ def get_system_info(quick: bool = False) -> str:
 
 
 @mcp.tool()
-def list_services(name_filter: str = "", compact: bool = False) -> str:
+def list_services(name_filter: str = "", compact: bool = STDIO) -> str:
     """Filter by service or display name. compact returns name and status."""
     services = []
     needle = name_filter.casefold()
@@ -591,7 +594,7 @@ def set_clipboard(text: str) -> str:
 
 
 @mcp.tool()
-def list_windows(title_filter: str = "", compact: bool = False) -> str:
+def list_windows(title_filter: str = "", compact: bool = STDIO) -> str:
     """Visible windows by title substring. compact skips pixel rectangles."""
     windows = []
     needle = title_filter.casefold()
@@ -694,6 +697,9 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if STDIO:
+        mcp.run(transport="stdio")
+        return
     token = _token()
     app = AuthAndHealth(mcp.streamable_http_app(), token)
     print(f"[{datetime.now().isoformat(timespec='seconds')}] windows-control-mcp MCP en {HOST}:{PORT} pid={os.getpid()} session={_session_id()}")

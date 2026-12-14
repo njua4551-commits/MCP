@@ -56,7 +56,8 @@ def vmrun(*args, timeout=120):
     import subprocess
     cmd = [find_vmrun(), "-T", HOST_TYPE] + list(args)
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         out = (p.stdout or "").strip()
         err = (p.stderr or "").strip()
         return p.returncode == 0 and not out.lower().startswith("error"), out or err
@@ -283,7 +284,7 @@ def handle(req):
         result = {
             "protocolVersion": requested if requested in versions else versions[0],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "mcp-vmware-linux", "version": "1.0.0"},
+            "serverInfo": {"name": "mcp-vmware", "version": "1.0.0"},
         }
     elif method == "notifications/initialized":
         return None

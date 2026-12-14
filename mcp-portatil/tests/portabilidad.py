@@ -80,6 +80,11 @@ class Portabilidad(unittest.TestCase):
             script = (Path(directory) / "mcp.mjs").resolve()
             cfg = lambda *args: cli("config", *args, script=script).stdout
             self.assertEqual(set(json.loads(cfg())["mcp"]["servers"]), DEFAULTS)
+            platform = {"linux": "linux", "win32": "windows"}.get(sys.platform)
+            desktops = {f"{platform}-real", f"{platform}-virtual"} if platform else {"desktop"}
+            suite = json.loads(cfg("opencode", "all"))["mcp"]["servers"]
+            self.assertEqual(set(suite), DEFAULTS | {"github"} | desktops)
+            self.assertTrue(all(s["disabled"] and s["codemode"] for s in suite.values()))
             ids = ["desktop", "vmware-visual-mcp", "windows-control-mcp", "github"]
             opencode = json.loads(cfg("opencode", *ids))["mcp"]["servers"]
             generic = json.loads(cfg("json", *ids))["mcpServers"]
@@ -195,6 +200,13 @@ class Portabilidad(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32" and os.getenv("MCP_TEST_NATIVE"), "requiere el servicio Windows")
     def test_servicio_real_windows(self):
+        # Sin red ni token, el mismo código ofrece MCP local en la sesión del usuario.
+        with tempfile.TemporaryDirectory(prefix="control stdio ") as local:
+            env = {"WINDOWS_CONTROL_HOME": local, "MCP_WINDOWS_PYTHON": sys.executable,
+                   "USERPROFILE": local, "MCP_GUEST_URL": "", "GUEST_MCP_URL": ""}
+            reply = json.loads(cli("call", "windows-control-mcp", "get_system_info", '{"quick":true}', env=env).stdout)
+            self.assertIn("session_id", json.loads(reply["content"][0]["text"]))
+            self.assertFalse((Path(local) / "token.txt").exists())
         with tempfile.TemporaryDirectory(prefix="invitado MCP ") as directory, socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]

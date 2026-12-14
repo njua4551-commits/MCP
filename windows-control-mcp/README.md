@@ -2,6 +2,10 @@
 
 Este servidor controla Windows, no el hipervisor. No admite invitados Linux: usa PowerShell y las API de escritorio de Windows.
 
+## Sesión local del mismo Windows
+
+Usa el [instalador del kit](../mcp-portatil/README.md#perfil-de-siete-mcp) o ejecuta `python server.py --stdio` en un entorno con `requirements.txt`. El proceso habla con su cliente por entrada/salida estándar, sin puerto ni token. Guarda resultados en `%LOCALAPPDATA%\windows-control-mcp` y devuelve listas compactas por defecto. Para acceder desde otro equipo, usa el servicio HTTP de la siguiente sección.
+
 ## Instalar en otro Windows
 
 El **agente** puede estar en Windows, Linux o macOS. Ejecuta estos comandos **en el Windows que quieres controlar**, desde esta carpeta, en una sesión iniciada con Python 3.11+:

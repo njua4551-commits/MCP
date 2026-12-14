@@ -6,6 +6,8 @@ MCP por **stdio**, **Streamable HTTP** o que pueden ejecutar comandos en una ter
 
 ## Instalación rápida del kit en OpenCode
 
+**Siete MCP en Windows:** desde la raíz del repositorio, con Node.js 22+ y `uv`, ejecuta `.\mcp-portatil\install-windows.ps1` en PowerShell. Instala los controladores nativos y genera el perfil de activación manual. En Linux puedes generar el perfil equivalente con `node mcp-portatil/mcp.mjs config opencode all`. [Requisitos, escritorios y pruebas](mcp-portatil/README.md#perfil-de-siete-mcp).
+
 1. Necesitas **Node.js 22 o posterior y npm**. [Descarga el ZIP](https://github.com/njua4551-commits/MCP/archive/refs/heads/main.zip), descomprímelo y abre una terminal en la carpeta `mcp-portatil/`.
 2. Ejecuta `npm ci`. Para controlar el **escritorio**, [instala el controlador de tu sistema](mcp-portatil/README.md#escritorio-nativo). Para **Playwright**, ejecuta `npx playwright install chromium`.
 3. Pide solo lo que vas a usar. Por ejemplo, `node mcp.mjs config opencode desktop playwright` genera la configuración para escritorio y navegador. El comando corto `node mcp.mjs config` conserva el conjunto original: Playwright, Cisco, VMware e invitado Windows.
