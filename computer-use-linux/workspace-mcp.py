@@ -17,7 +17,7 @@ Prefer list_windows, ui_find/read/invoke and ui_set_value for editable fields.
 Use paste_window for Unicode or long text (64 KiB; Ctrl+Shift+V in terminals);
 check the result before retrying. Batch known steps; images only on request.
 Stop only your own finished workspace. Preview: mcp-ver ID. For an explicit
-request to use the real desktop or a Hyprland workspace, use linux-escritorio."""
+request to use the real desktop or a Hyprland workspace, use linux-real."""
 
 TOOLS = set("""
 start status stop list doctor launch_app list_apps wait_app kill_app read_app_log

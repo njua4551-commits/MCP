@@ -110,12 +110,12 @@ con `computer-use-linux doctor`. Si el servidor aún no aparece en `opencode mcp
 puedes registrarlo así:
 
 ```sh
-opencode mcp add linux-escritorio --global -- "$(command -v computer-use-linux)" mcp
+opencode mcp add linux-real --global -- "$(command -v computer-use-linux)" mcp
 opencode mcp list
 ```
 
 Si prefieres conectarlo solo cuando lo necesites, usa en su lugar la
-[entrada `linux-escritorio` desactivada por defecto](computer-use-linux/opencode.json.example)
+[entrada `linux-real` desactivada por defecto](computer-use-linux/opencode.json.example)
 y actívala desde `/mcps`.
 
 ## Seguridad

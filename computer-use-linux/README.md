@@ -2,9 +2,9 @@
 
 | Petición | Servidor | Dónde trabaja |
 | --- | --- | --- |
-| «Abre Dolphin en el espacio virtual `trabajo`» | `computer-use-linux` | Escritorio X11 con foco, teclado, ratón y portapapeles propios. |
+| «Abre Dolphin en el espacio virtual `trabajo`» | `linux-virtual` | Escritorio X11 con foco, teclado, ratón y portapapeles propios. |
 | «Navega con Firefox» | `playwright` | Pantalla privada de Firefox con perfil persistente. |
-| «Usa la ventana que ya abrí en el workspace 3 de Hyprland» | `linux-escritorio` | Sesión real, con el puntero y el foco del usuario. Activar solo para ese caso. |
+| «Usa la ventana que ya abrí en el workspace 3 de Hyprland» | `linux-real` | Sesión real, con el puntero y el foco del usuario. Activar solo para ese caso. |
 
 Los espacios virtuales tienen nombre propio, independiente de la numeración de
 Hyprland. Ejecutan las aplicaciones instaladas con los archivos y permisos del
@@ -21,7 +21,7 @@ o una instancia nueva y confirma que la ventana aparece en el espacio virtual.
    [instrucciones del lanzador](../playwright-mcp/README.md#firefox-en-segundo-plano).
 3. Copia las entradas que necesites de [opencode.json.example](opencode.json.example)
    a `mcp.servers`, ajusta las rutas absolutas y conéctalas desde `/mcps`.
-   `linux-escritorio` usa el [controlador de la sesión real](../README.md#control-de-la-sesión-real).
+   `linux-real` usa el [controlador de la sesión real](../README.md#control-de-la-sesión-real).
 
 ## Ver sin interrumpir
 
