@@ -44,6 +44,11 @@ con `command` como lista y `wait_window: true`. Al terminar usa `workspace_stop`
 solo para espacios propios que ya no necesites.
 
 Prefiere `workspace_ui_find`, `workspace_ui_read` y `workspace_ui_set_value`.
+Si no exponen un control, usa `workspace_screenshot_window`, abre el PNG de
+`screenshot.path` y usa las coordenadas de la imagen en `workspace_click_window`.
+Para menús que salen de la ventana, `workspace_screenshot` captura todo el
+escritorio virtual. No hace falta activar `mcp-ver` ni `linux-real`.
+
 Para texto con espacios, saltos, caracteres no ASCII o más de 80 caracteres,
 el adaptador usa el pegado privado en lugar de simular cada tecla. El límite
 del pegado es 64 KiB. En terminales usa `workspace_paste_window` con

@@ -15,7 +15,10 @@ GUIDE = """Private Linux desktops: reuse the requested id or workspace_start onc
 (command array, wait_window=true, separate profile for single-instance apps).
 Prefer list_windows, ui_find/read/invoke and ui_set_value for editable fields.
 Use paste_window for Unicode or long text (64 KiB; Ctrl+Shift+V in terminals);
-check the result before retrying. Batch known steps; images only on request.
+check the result before retrying. Batch known steps. No routine screenshots.
+If accessibility is insufficient, use workspace_screenshot_window and read
+screenshot.path; click_window uses window-relative pixels. Capture the full
+virtual desktop only when window scope is insufficient.
 Stop only your own finished workspace. Preview: mcp-ver ID. For an explicit
 request to use the real desktop or a Hyprland workspace, use linux-real."""
 
