@@ -125,26 +125,21 @@ server.registerTool(
 );
 
 async function runCli(device: string, command: string, waitMs: number): Promise<BridgeReply> {
-  const start = await bridge.run(snip.cliStart(device, command), 15_000);
-  if (!start.ok) return start;
-  const id = (start.result as { id?: string } | undefined)?.id;
-  if (!id) return { ok: false, error: "cliStart no devolvió id" };
-  const deadline = Date.now() + waitMs;
-  let last: { out: string; done: boolean } = { out: "", done: false };
-  while (Date.now() < deadline) {
+  let reply = await bridge.run(snip.cliStart(device, command, waitMs), 15_000);
+  while (reply.ok) {
+    const { id, finished } = (reply.result ?? {}) as { id?: string; finished?: boolean };
+    if (!id && typeof finished !== "boolean") return { ok: false, error: "Respuesta de CLI incompleta" };
+    if (!id) break;
     await sleep(250);
-    const r = await bridge.run(snip.cliRead(id), 15_000);
-    if (!r.ok) return r;
-    last = r.result as typeof last;
-    if (last.done) break;
+    reply = await bridge.run(snip.cliRead(id), 15_000);
   }
-  return { ok: true, result: { output: last.out, finished: last.done } };
+  return reply;
 }
 
 server.registerTool(
   "pt_run_show",
   {
-    description: "Run one privileged CLI command. Experimental; check pt_docs if output is empty.",
+    description: "Run one CLI command, advancing IOS pages automatically. Check output for errors.",
     inputSchema: {
       device: z.string(), command: z.string(),
       wait_ms: z.number().int().min(500).max(60000).default(5000),

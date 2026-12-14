@@ -21,13 +21,28 @@ function makeIpc() {
       skipBoot() {}, setDhcpFlag(b) { d.dhcp = b; },
       getPortCount: () => d.ports.length, getPortAt: (i) => { portReads++; return d.ports[i]; }, getPort: (nm) => d.ports.find(p => p.n === nm),
       enterCommand(c, m) { d.cmds.push([c, m]); },
-      getCommandLine() {
-        const h = {};
-        return { registerEvent: (ev, _s, cb) => { h[ev] = cb; },
-          enterCommand(cmd) { setTimeout(() => { h.outputWritten && h.outputWritten(null, { newOutput: `OUT(${cmd})` });
-                                                 h.commandEnded && h.commandEnded(null, {}); }, 400); } };
-      },
+      getCommandLine: () => terminal,
     });
+    let mode = type === 1 ? "logout" : "user";
+    const h = new Map();
+    const emit = (newOutput) => h.get("outputWritten")?.(null, { newOutput });
+    const terminal = {
+      getMode: () => mode, getOutput: () => "Press RETURN to get started!\n\n%LINK-5-CHANGED: up\n\n%LINEPROTO-5-UPDOWN: up\n",
+      registerEvent(ev, _s, cb) { assert.ok(!h.has(ev)); h.set(ev, cb); },
+      unregisterEvent(ev, _s, cb) { assert.equal(h.get(ev), cb); h.delete(ev); },
+      enterChar(ascii, special) {
+        assert.equal(special, 0);
+        if (mode === "logout") { assert.equal(ascii, 13); mode = "user"; return; }
+        assert.equal(ascii, 32);
+        emit("Vlan1 down\n"); h.get("commandEnded")(); emit("Switch>");
+      },
+      enterCommand(cmd) {
+        assert.equal(mode, "user");
+        if (cmd === "show ip interface brief") return emit("Fa0/1 up\n --More-- ");
+        if (cmd === "show stalled") return emit("partial");
+        setTimeout(() => { emit(`OUT(${cmd})`); h.get("commandEnded")?.(); }, 400);
+      },
+    };
     return d;
   };
   const ws = { addDevice(type, model) { const d = mkDevice(type, model, `Dev${n++}`); devices.push(d); return d._name; },
@@ -130,7 +145,12 @@ console.log("✔ errores devueltos al modelo con mensaje útil");
 // 5) execute_js, cli, configure_ios
 assert.equal(json(await call("pt_execute_js", { code: "return ipc.network().getDeviceCount()" })), 5);
 r = await call("pt_ping", { source: "PC1", target: "192.168.1.20", wait_ms: 5000 }); assert.ok(!r.isError); assert.match(json(r).output, /OUT\(ping 192.168.1.20\)/); assert.equal(json(r).finished, true);
+r = await call("pt_run_show", { device: "SW1", command: "show ip interface brief" });
+assert.deepEqual(json(r), { finished: true, output: "Fa0/1 up\nVlan1 down\nSwitch>" });
+r = await call("pt_run_show", { device: "SW1", command: "show stalled", wait_ms: 500 });
+assert.deepEqual(json(r), { finished: false, output: "partial" });
 r = await call("pt_run_show", { device: "SW1", command: "show mac address-table", wait_ms: 5000 }); assert.match(json(r).output, /show mac address-table/);
+assert.equal(Object.keys(globalThis.__ptmcp.jobs).length, 0);
 r = await call("pt_configure_ios", { device: "SW1", commands: ["hostname S1", "", "vlan 10"] }); assert.equal(json(r).commandsSent, 2);
 console.log("✔ execute_js / pt_ping / pt_run_show / configure_ios (con eventos simulados)");
 

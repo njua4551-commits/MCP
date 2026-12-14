@@ -79,27 +79,20 @@ server.registerTool("pt_configure_ios", {
     inputSchema: { device: z.string(), commands: z.array(z.string()).min(1) },
 }, async ({ device, commands }) => reply(await bridge.run(snip.configureIos(device, commands))));
 async function runCli(device, command, waitMs) {
-    const start = await bridge.run(snip.cliStart(device, command), 15_000);
-    if (!start.ok)
-        return start;
-    const id = start.result?.id;
-    if (!id)
-        return { ok: false, error: "cliStart no devolvió id" };
-    const deadline = Date.now() + waitMs;
-    let last = { out: "", done: false };
-    while (Date.now() < deadline) {
-        await sleep(250);
-        const r = await bridge.run(snip.cliRead(id), 15_000);
-        if (!r.ok)
-            return r;
-        last = r.result;
-        if (last.done)
+    let reply = await bridge.run(snip.cliStart(device, command, waitMs), 15_000);
+    while (reply.ok) {
+        const { id, finished } = (reply.result ?? {});
+        if (!id && typeof finished !== "boolean")
+            return { ok: false, error: "Respuesta de CLI incompleta" };
+        if (!id)
             break;
+        await sleep(250);
+        reply = await bridge.run(snip.cliRead(id), 15_000);
     }
-    return { ok: true, result: { output: last.out, finished: last.done } };
+    return reply;
 }
 server.registerTool("pt_run_show", {
-    description: "Run one privileged CLI command. Experimental; check pt_docs if output is empty.",
+    description: "Run one CLI command, advancing IOS pages automatically. Check output for errors.",
     inputSchema: {
         device: z.string(), command: z.string(),
         wait_ms: z.number().int().min(500).max(60000).default(5000),

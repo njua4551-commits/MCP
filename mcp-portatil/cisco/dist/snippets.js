@@ -134,26 +134,62 @@ return { deviceCount: devices.length, devices: devices, connectionCount: connect
 // --- EXPERIMENTAL: captura de salida de CLI (eventos asíncronos de PT) ---------------------------
 // Los nombres de evento/argumentos (outputWritten, commandEnded, args.newOutput) hay que confirmarlos
 // en tu versión de PT con la tool pt_docs -> "descubrimiento de API".
-export const cliStart = (device, command) => `
+// IOS puede terminar durante enterCommand; ping suele emitir eventos más tarde.
+export const cliStart = (device, command, waitMs) => `
 __ptmcp = (typeof __ptmcp === "undefined") ? { jobs: {}, seq: 0 } : __ptmcp;
 var d = ipc.network().getDevice(${j(device)});
 if (!d) throw new Error("Dispositivo no encontrado: " + ${j(device)});
 var cl = d.getCommandLine();
 if (!cl) throw new Error("El dispositivo no tiene CommandLine");
+var jobs = __ptmcp.jobs;
+for (var k in jobs) {
+  var prev = jobs[k];
+  if (prev.expires <= Date.now()) prev.close();
+  else if (prev.device === ${j(device)}) throw new Error("CLI ocupada en " + prev.device);
+}
+if (cl.getMode && cl.getMode() === "logout") {
+  // Los avisos de enlace pueden aparecer después de la invitación de IOS.
+  var lines = String(cl.getOutput()).split(/\\r?\\n/);
+  while (lines.length && /^\\s*(?:%[A-Z0-9_]+-\\d-[-A-Z0-9_]+:.*)?$/i.test(lines[lines.length - 1])) lines.pop();
+  if (!/Press RETURN to get started!\\s*$/i.test(lines.pop())) throw new Error("CLI sin sesión");
+  cl.enterChar(13, 0);
+  if (cl.getMode() === "logout") throw new Error("CLI sin sesión");
+}
 var id = "job" + (++__ptmcp.seq);
-var job = { out: "", done: false };
-__ptmcp.jobs[id] = job;
-cl.registerEvent("outputWritten", null, function (src, args) {
+var job = { device: ${j(device)}, expires: Date.now() + ${waitMs}, out: "", done: false };
+function onOutput(src, args) {
   var t = args && (args.newOutput || args.output || args.text);
   if (t) job.out += t;
-});
-cl.registerEvent("commandEnded", null, function () { job.done = true; });
-cl.enterCommand(${j(command)});
-return { id: id };`;
+}
+function onEnd() { job.done = true; }
+job.close = function () {
+  delete jobs[id];
+  cl.unregisterEvent("outputWritten", null, onOutput);
+  cl.unregisterEvent("commandEnded", null, onEnd);
+};
+job.read = function () {
+  // Solo avanzar el paginador de este comando. No cambiar la configuración IOS.
+  var pager = / --More--\\s*$/;
+  var pages = 0;
+  while (!job.done && pager.test(job.out) && Date.now() < job.expires && ++pages <= 32) {
+    job.out = job.out.replace(pager, "");
+    cl.enterChar(32, 0);
+  }
+  if (!job.done && Date.now() < job.expires) return { id: id };
+  job.close();
+  return { output: job.out, finished: job.done };
+};
+jobs[id] = job;
+cl.registerEvent("outputWritten", null, onOutput);
+cl.registerEvent("commandEnded", null, onEnd);
+try {
+  cl.enterCommand(${j(command)});
+  return job.read();
+} catch (e) { if (jobs[id]) job.close(); throw e; }`;
 export const cliRead = (id) => `
 var job = (typeof __ptmcp !== "undefined") && __ptmcp.jobs[${j(id)}];
 if (!job) throw new Error("job desconocido: " + ${j(id)});
-return { out: job.out, done: job.done };`;
+try { return job.read(); } catch (e) { job.close(); throw e; }`;
 export const DOCS = `# Cheat-sheet de la API de scripting de Packet Tracer (script host)
 El código de pt_execute_js es el CUERPO de una función: usa "return" para devolver datos y "throw" para error.
 Debe devolver algo serializable a JSON. Motor JS antiguo: prefiere var/function (ES5).
@@ -180,5 +216,5 @@ Prueba el nombre en un try/catch y devuelve el error. No adivines: enumera prime
 ## Salida de CLI (EXPERIMENTAL)
 pt_run_show y pt_ping usan device.getCommandLine() + eventos outputWritten/commandEnded. Si devuelven salida vacía,
 enumera con el snippet de arriba sobre getCommandLine() y ajusta los nombres de evento.
-Para "show" largos en IOS, ejecuta antes "terminal length 0" con pt_configure_ios.
+La CLI avanza --More-- automáticamente. Verifica la salida además de finished.
 `;

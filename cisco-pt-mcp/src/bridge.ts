@@ -17,6 +17,7 @@ export class PtBridge {
   private queue: Job[] = [];
   private inFlight = new Map<string, Job>();
   private lastPoll = 0;
+  private waitingPoll?: () => void;
   listening = false;
   /** Si otra instancia ya escucha en el puerto, esta actúa como cliente suyo. */
   private proxyUrl: string | null = null;
@@ -147,6 +148,7 @@ export class PtBridge {
         resolve({ ok: false, error: `Timeout de ${timeoutMs} ms esperando a Packet Tracer` });
       }, timeoutMs);
       this.queue.push({ id, code, resolve, timer });
+      this.waitingPoll?.();
     });
   }
 
@@ -199,12 +201,28 @@ export class PtBridge {
     if (req.method === "GET" && url.pathname === "/next") {
       this.lastPoll = Date.now();
       // Un solo comando en vuelo a la vez: PT ejecuta todo en su hilo de UI.
-      if (this.inFlight.size === 0 && this.queue.length > 0) {
+      if (this.inFlight.size || this.waitingPoll) return send(204);
+      const dispatch = () => {
+        this.lastPoll = Date.now();
         const job = this.queue.shift()!;
         this.inFlight.set(job.id, job);
-        return send(200, { id: job.id, code: job.code });
-      }
-      return send(204);
+        send(200, { id: job.id, code: job.code });
+      };
+      if (this.queue.length) return dispatch();
+      // El WebView en segundo plano limita sus temporizadores. Aprovechar la
+      // petición abierta sin superar los 3 s de detección de desconexión.
+      const release = () => {
+        clearTimeout(timer);
+        this.waitingPoll = undefined;
+        res.off("close", release);
+      };
+      const timer = setTimeout(() => { release(); send(204); }, 1500);
+      res.once("close", release);
+      this.waitingPoll = () => {
+        release();
+        if (!res.destroyed) dispatch();
+      };
+      return;
     }
 
     if (req.method === "POST" && url.pathname === "/result") {
