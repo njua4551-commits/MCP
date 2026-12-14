@@ -4,7 +4,23 @@
     "servers": {
       "computer-use-linux": {
         "type": "local",
+        "command": ["python3", "/ruta/MCP/computer-use-linux/workspace-mcp.py"],
+        "codemode": true,
+        "protocol": "legacy",
+        "disabled": true
+      },
+      "linux-escritorio": {
+        "type": "local",
         "command": ["computer-use-linux", "mcp"],
+        "codemode": true,
+        "protocol": "legacy",
+        "disabled": true
+      },
+      "playwright": {
+        "type": "local",
+        "command": ["node", "/ruta/MCP/playwright-mcp/firefox-mcp.mjs"],
+        "codemode": true,
+        "protocol": "legacy",
         "disabled": true
       }
     }

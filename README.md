@@ -40,8 +40,8 @@ topología o una VM real necesitas Packet Tracer o VMware en el equipo correspon
 vmware-visual-mcp/        server.py + requirements.txt
 windows-control-mcp/         server.py + deploy.py + requirements.txt
 cisco-pt-mcp/             src/ (TS) + dist/ (JS compilado) + pt-extension/
-playwright-mcp/           README + package.json (config del paquete oficial)
-computer-use-linux/       Ejemplo de configuración para Linux
+playwright-mcp/           Configuración y lanzador privado de Firefox
+computer-use-linux/       Escritorios virtuales, vista previa y configuración Linux
 opencode.json.example     Configuración de los 4 MCP para Windows
 ```
 
@@ -82,6 +82,12 @@ incluida la ruta `/mcp`) y `GUEST_MCP_TOKEN` en el entorno de OpenCode.
 
 ## Escritorio Linux (opcional)
 
+Para trabajar sin mover el cursor ni cambiar la ventana activa, usa los
+[escritorios privados y Firefox en segundo plano](computer-use-linux/README.md).
+Puedes abrir aplicaciones instaladas y verlas bajo demanda con `mcp-ver`.
+
+### Control de la sesión real
+
 Si ya tienes este MCP configurado y ves sus bordes de color, puedes seguir
 usándolo como hasta ahora. `desktop` reutiliza el mismo ejecutable en Linux;
 elige una sola de las dos entradas para controlar esa sesión.
@@ -104,12 +110,12 @@ con `computer-use-linux doctor`. Si el servidor aún no aparece en `opencode mcp
 puedes registrarlo así:
 
 ```sh
-opencode mcp add computer-use-linux --global -- "$(command -v computer-use-linux)" mcp
+opencode mcp add linux-escritorio --global -- "$(command -v computer-use-linux)" mcp
 opencode mcp list
 ```
 
 Si prefieres conectarlo solo cuando lo necesites, usa en su lugar la
-[entrada desactivada por defecto](computer-use-linux/opencode.json.example)
+[entrada `linux-escritorio` desactivada por defecto](computer-use-linux/opencode.json.example)
 y actívala desde `/mcps`.
 
 ## Seguridad

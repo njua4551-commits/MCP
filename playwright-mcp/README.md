@@ -38,6 +38,20 @@ del repositorio, ejecuta `fish playwright-mcp/guardar-token.fish`. Puedes pegar
 el valor solo o la línea `PLAYWRIGHT_MCP_EXTENSION_TOKEN=…`. Si OpenCode ya está
 abierto, usa `/reload` antes de activar `playwright` en `/mcps`.
 
+### Firefox en segundo plano
+
+En Linux, `node /ruta/MCP/playwright-mcp/firefox-mcp.mjs` inicia el navegador
+bajo demanda en [una pantalla privada](../computer-use-linux/README.md). Usa
+Node 22.15+ o 23.5+, Firefox y `@playwright/mcp` 0.0.83. Por defecto busca
+`/usr/bin/firefox`, `~/.local/share/opencode/mcp-portatil/node_modules/@playwright/mcp/cli.js`
+y el perfil `~/.local/share/opencode/playwright-firefox`. Puedes ajustar las
+rutas con `PLAYWRIGHT_FIREFOX`, `PLAYWRIGHT_MCP_CLI` y `PLAYWRIGHT_USER_DATA_DIR`.
+
+El lanzador reutiliza la ventana inicial, omite el código generado y las
+instantáneas automáticas, y limita la consola a errores. `browser_snapshot`
+y `browser_take_screenshot` siguen disponibles bajo demanda. `mcp-ver`
+alterna la vista previa local sin tomar el foco.
+
 ### Usar Firefox del sistema en Linux
 
 En `mcp.servers.playwright.command`, conserva Node y `@playwright/mcp/cli.js`.
@@ -75,10 +89,9 @@ Dot (chatgpt.com) → túnel privado → tunnel-client → dot-stdio.mjs
                                                       └── @playwright/mcp → Firefox
 ```
 
-- `dot-stdio.mjs` lanza Playwright MCP con `--browser moz-firefox`,
-  `--executable-path /usr/bin/firefox`, el perfil persistente de OpenCode y
-  `--shared-browser-context`, así Dot y OpenCode comparten una sola sesión de
-  Firefox (pestañas, cookies e inicios de sesión).
+- `dot-stdio.mjs` usa el lanzador privado con `--shared-browser-context` para
+  los clientes de Dot. Dot y OpenCode reutilizan el mismo perfil en turnos
+  distintos: cierra el navegador de un servidor antes de abrirlo con el otro.
 - Oculta `browser_run_code_unsafe` y quita el parámetro `filename` de
   `browser_find`, `browser_snapshot` y `browser_take_screenshot`, para que Dot
   reciba capturas y snapshots inline y no escriba archivos por ruta.
@@ -96,8 +109,8 @@ curl -s http://127.0.0.1:8080/readyz   # ready
 ```
 
 El servicio vive en `dot-firefox-tunnel.service` (cópialo a
-`~/.config/systemd/user/`). No abras Firefox con el perfil de Playwright
-mientras el servicio esté activo: es el dueño de la ventana.
+`~/.config/systemd/user/`). El perfil queda reservado mientras Dot tiene
+Firefox abierto.
 
 ## Reducir tokens
 El paquete oficial no se modifica. Usa solo el servidor de navegador para tareas web, evita capturas repetidas, consulta elementos concretos y verifica el resultado. En el kit portátil, `mcp-ia list-names playwright` evita esquemas innecesarios y `mcp-ia call-compact playwright <herramienta> <args>` conserva el resultado completo localmente y devuelve un resumen sin base64. No habilites otros MCP innecesarios en la sesión. Para mantener páginas abiertas, usa un cliente persistente; las llamadas de terminal son independientes.

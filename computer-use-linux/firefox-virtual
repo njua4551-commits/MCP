@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+"""Ejecutable de Firefox para Playwright. Solo se inicia al pedir una página."""
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from x11 import prepare
+
+
+def main():
+    prepare()
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    link = runtime / "mcp-firefox"
+    lock = (runtime / "mcp-firefox.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Firefox MCP ya está en uso. Reutiliza la sesión abierta.")
+
+    # Ni Firefox ni los diálogos de sus procesos hijos deben usar el escritorio real.
+    host_display = os.environ.get("DISPLAY", "").split(".")[0]
+    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "XAUTHORITY",
+                "DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS", "SESSION_MANAGER",
+                "HYPRLAND_INSTANCE_SIGNATURE", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
+        os.environ.pop(key, None)
+    os.environ.update(MOZ_ENABLE_WAYLAND="0", MOZ_NO_REMOTE="1", GDK_BACKEND="x11",
+                      XDG_SESSION_TYPE="x11", XDG_CURRENT_DESKTOP="Openbox")
+    with tempfile.TemporaryDirectory(prefix="mcp-play-", dir=runtime) as tmp:
+        folder = Path(tmp)
+        auth = folder / "Xauthority"
+        auth.touch(mode=0o600)
+        os.environ.update(XDG_RUNTIME_DIR=tmp, XAUTHORITY=str(auth))
+        cookie = secrets.token_hex(16)
+
+        # -displayfd puede pisar el socket de un XWayland sin socket abstracto.
+        for number in range(160, 200):
+            display = f":{number}"
+            if (display != host_display and not os.path.lexists(f"/tmp/.X{number}-lock")
+                    and not os.path.lexists(f"/tmp/.X11-unix/X{number}")):
+                break
+        else:
+            sys.exit("No hay una pantalla privada libre para Firefox.")
+        subprocess.run(["xauth", "-q"], input=f"add {display} . {cookie}\n",
+                       text=True, check=True, stdout=subprocess.DEVNULL)
+        os.environ["DISPLAY"] = display
+        processes = []
+        try:
+            server = subprocess.Popen(
+                ["Xvfb", display, "-screen", "0", "1366x900x24",
+                 "-auth", str(auth), "-nolisten", "tcp", "-noreset"],
+                stdout=subprocess.DEVNULL)
+            processes.append(server)
+            for _ in range(80):
+                if server.poll() is not None:
+                    sys.exit("Xvfb no pudo reservar la pantalla privada.")
+                if subprocess.run(["xdpyinfo"], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0:
+                    break
+                time.sleep(0.05)
+            else:
+                sys.exit("No se pudo iniciar la pantalla privada de Firefox.")
+            if Path(f"/tmp/.X{number}-lock").read_text().strip() != str(server.pid):
+                sys.exit("La pantalla no corresponde al Xvfb de Playwright.")
+            (folder / "display").write_text(display)
+            if link.is_symlink():
+                link.unlink()
+            link.symlink_to(folder)
+            bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                                   stdout=subprocess.PIPE, text=True)
+            processes.append(bus)
+            address = bus.stdout.readline().strip()
+            if not address:
+                sys.exit("No se pudo crear el bus privado de Firefox.")
+            os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
+            processes.append(subprocess.Popen(["openbox", "--sm-disable"],
+                                               stdout=subprocess.DEVNULL))
+            browser = os.environ.get("PLAYWRIGHT_FIREFOX", "/usr/bin/firefox")
+            processes.append(subprocess.Popen([browser, *sys.argv[1:]]))
+            return processes[-1].wait()
+        finally:
+            if link.is_symlink() and link.resolve() == folder:
+                link.unlink()
+            for child in reversed(processes):
+                if child.poll() is None:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+            # Esperar al desmontaje del portal de documentos del bus privado.
+            for _ in range(40):
+                if not (folder / "doc").is_mount():
+                    break
+                time.sleep(0.05)
+
+
+def supervise():
+    # Playwright puede matar todo su grupo con SIGKILL al desconectarse. Mantener
+    # el supervisor aparte para cerrar Xvfb y retirar sus sockets también entonces.
+    parent = os.getpid()
+    child = os.fork()
+    if child:
+        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    os.setsid()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    pr_set_pdeathsig = 1
+    if ctypes.CDLL(None).prctl(pr_set_pdeathsig, signal.SIGTERM, 0, 0, 0) != 0:
+        sys.exit("No se pudo supervisar el cierre de Firefox.")
+    if os.getppid() != parent:
+        return 1
+    return main()
+
+
+if __name__ == "__main__":
+    sys.exit(supervise())

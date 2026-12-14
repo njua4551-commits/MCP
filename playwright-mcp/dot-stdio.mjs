@@ -11,14 +11,8 @@
  * Uso: node dot-stdio.mjs   (habla MCP por stdin/stdout)
  */
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const CLI =
-  process.env.PLAYWRIGHT_MCP_CLI ??
-  "/home/enoc/.local/share/opencode/mcp-portatil/node_modules/@playwright/mcp/cli.js";
-const PROFILE =
-  process.env.PLAYWRIGHT_USER_DATA_DIR ??
-  "/home/enoc/.local/share/opencode/playwright-firefox";
-const FIREFOX = process.env.PLAYWRIGHT_FIREFOX ?? "/usr/bin/firefox";
 const EXCLUDED = new Set(
   (process.env.PLAYWRIGHT_EXCLUDED_TOOLS ?? "browser_run_code_unsafe")
     .split(",")
@@ -34,15 +28,7 @@ const STRIP_FILENAME = new Set([
 const child = spawn(
   process.execPath,
   [
-    "--import",
-    new URL("./reuse-firefox.mjs", import.meta.url).href,
-    CLI,
-    "--browser",
-    "moz-firefox",
-    "--executable-path",
-    FIREFOX,
-    "--user-data-dir",
-    PROFILE,
+    fileURLToPath(new URL("./firefox-mcp.mjs", import.meta.url)),
     "--shared-browser-context",
   ],
   { stdio: ["pipe", "pipe", "inherit"] },
