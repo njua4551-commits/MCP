@@ -34,6 +34,8 @@ const STRIP_FILENAME = new Set([
 const child = spawn(
   process.execPath,
   [
+    "--import",
+    new URL("./reuse-firefox.mjs", import.meta.url).href,
     CLI,
     "--browser",
     "moz-firefox",

@@ -47,6 +47,13 @@ Sustituye los argumentos de Brave o Chrome por estos y quita el token de la exte
 ["--browser", "moz-firefox", "--executable-path", "/usr/bin/firefox", "--user-data-dir", "/ruta/privada/al/perfil"]
 ```
 
+Para reutilizar la ventana inicial de Firefox en OpenCode, añade
+`--import /ruta/al/MCP/playwright-mcp/reuse-firefox.mjs` entre `node` y
+`cli.js` (Node 22.15+ o 23.5+). Dot ya lo incluye. El ajuste se aplica en
+memoria a Playwright BiDi persistente de `@playwright/mcp` 0.0.83.
+Al actualizar, comprueba con `DEBUG=pw:protocol` que el primer inicio
+solo emita un `browsingContext.contextCreated` de nivel superior.
+
 Usa la ruta de tu Firefox y una carpeta privada con ruta absoluta para el perfil de Playwright.
 El MCP abre una ventana de Firefox con ese perfil y lo reutiliza entre ejecuciones.
 Para iniciar sesión en Gmail manualmente, desconecta el MCP y abre el mismo perfil en Firefox normal:
