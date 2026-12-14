@@ -34,8 +34,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 server.registerTool(
   "pt_status",
   {
-    title: "Estado del bridge",
-    description: "Indica si el bridge HTTP está activo y si Packet Tracer está conectado. Llámala primero si algo falla.",
+    description: "Check bridge and Packet Tracer connectivity first or after a failure.",
     annotations: { readOnlyHint: true },
   },
   async () => text(bridge.status()),
@@ -44,9 +43,7 @@ server.registerTool(
 server.registerTool(
   "pt_docs",
   {
-    title: "Documentación de la API de PT",
-    description:
-      "Devuelve la cheat-sheet de la API de scripting de Packet Tracer y la técnica para descubrir métodos. LEER antes de usar pt_execute_js.",
+    description: "Read the scripting API and method discovery guide before pt_execute_js.",
     annotations: { readOnlyHint: true },
   },
   async () => text(snip.DOCS),
@@ -55,13 +52,9 @@ server.registerTool(
 server.registerTool(
   "pt_execute_js",
   {
-    title: "Ejecutar JS en Packet Tracer",
-    description:
-      "Ejecuta código JavaScript en el script host de Packet Tracer (objeto global `ipc`). El código es el CUERPO de una función: " +
-      "usa `return` para devolver datos (JSON-serializables). Es la herramienta más potente: permite todo lo que expone la API IPC. " +
-      "Si un método no existe, enumera los miembros con `for (var k in obj)`. Consulta pt_docs.",
+    description: "Run JS with full Packet Tracer IPC access. See pt_docs first.",
     inputSchema: {
-      code: z.string().describe("Cuerpo de función JS (ES5 preferido). Debe usar return."),
+      code: z.string().describe("ES5 function body using ipc. Return JSON-serializable data."),
       timeout_ms: z.number().int().min(1000).max(120000).optional(),
     },
   },
@@ -71,18 +64,20 @@ server.registerTool(
 server.registerTool(
   "pt_get_network",
   {
-    title: "Snapshot de la red",
-    description: "Lista todos los dispositivos (nombre, modelo, puertos) y los cables (extremos y tipo).",
+    description: "devices: fast inventory; topology: add links; full: include ports too. Exact device name scopes inventory and links.",
+    inputSchema: {
+      view: z.enum(["full", "devices", "topology"]).default(process.env.PT_MCP_NETWORK_VIEW === "topology" ? "topology" : "full"),
+      device: z.string().min(1).optional(),
+    },
     annotations: { readOnlyHint: true },
   },
-  async () => reply(await bridge.run(snip.getNetwork())),
+  async ({ view, device }) => reply(await bridge.run(snip.getNetwork(view, device))),
 );
 
 server.registerTool(
   "pt_add_device",
   {
-    title: "Añadir dispositivo",
-    description: "Coloca un dispositivo en el canvas lógico. Ej.: model 'PC-PT', '2911', '2960-24TT', 'Printer-PT', 'Server-PT'.",
+    description: "Add a device (e.g. PC-PT, 2911, 2960-24TT, Server-PT).",
     inputSchema: {
       name: z.string(),
       model: z.string(),
@@ -96,10 +91,7 @@ server.registerTool(
 server.registerTool(
   "pt_add_link",
   {
-    title: "Conectar dispositivos",
-    description:
-      "Crea un cable. cable: straight | cross | roll | fiber | serial | console | wireless | auto. " +
-      "Interfaces típicas: FastEthernet0 (PC), FastEthernet0/1 (switch 2960), GigabitEthernet0/0 (router).",
+    description: "Connect ports. Check exact names via pt_get_network with view=full.",
     inputSchema: {
       device1: z.string(), interface1: z.string(),
       device2: z.string(), interface2: z.string(),
@@ -112,8 +104,7 @@ server.registerTool(
 server.registerTool(
   "pt_configure_pc",
   {
-    title: "Configurar IP de un PC/Laptop/Printer",
-    description: "Aplica IP estática o DHCP en FastEthernet0.",
+    description: "Set static IP or DHCP on FastEthernet0. Verify separately.",
     inputSchema: {
       device: z.string(),
       ip: z.string().optional(), mask: z.string().optional(),
@@ -127,8 +118,7 @@ server.registerTool(
 server.registerTool(
   "pt_configure_ios",
   {
-    title: "Configurar router/switch (IOS)",
-    description: "Envía una lista de comandos de configuración global (sin 'configure terminal') y hace 'write memory'.",
+    description: "Send global IOS commands without 'configure terminal', then write memory.",
     inputSchema: { device: z.string(), commands: z.array(z.string()).min(1) },
   },
   async ({ device, commands }) => reply(await bridge.run(snip.configureIos(device, commands))),
@@ -154,10 +144,7 @@ async function runCli(device: string, command: string, waitMs: number): Promise<
 server.registerTool(
   "pt_run_show",
   {
-    title: "Ejecutar comando y leer salida (EXPERIMENTAL)",
-    description:
-      "Ejecuta UN comando en la CLI de un dispositivo (p. ej. 'show ip interface brief', en modo privilegiado) y devuelve la salida. " +
-      "Usa eventos asíncronos de PT; si la salida sale vacía consulta pt_docs.",
+    description: "Run one privileged CLI command. Experimental; check pt_docs if output is empty.",
     inputSchema: {
       device: z.string(), command: z.string(),
       wait_ms: z.number().int().min(500).max(60000).default(5000),
@@ -169,8 +156,7 @@ server.registerTool(
 server.registerTool(
   "pt_ping",
   {
-    title: "Ping desde un dispositivo (EXPERIMENTAL)",
-    description: "Hace ping desde un PC/router a una IP y devuelve la salida (espera hasta 15 s por defecto).",
+    description: "Ping from PC/router. Check output, not just finished.",
     inputSchema: {
       source: z.string(), target: z.string(),
       wait_ms: z.number().int().min(1000).max(60000).default(15000),
@@ -182,9 +168,8 @@ server.registerTool(
 server.registerTool(
   "pt_capture",
   {
-    title: "Captura de pantalla de Packet Tracer",
     inputSchema: { save_only: z.boolean().default(false) },
-    description: "Devuelve una imagen PNG de la ventana de Packet Tracer (sólo Windows). Útil para que el modelo VEA la topología.",
+    description: "Packet Tracer window PNG (Windows). save_only returns just its path.",
     annotations: { readOnlyHint: true },
   },
   async ({ save_only }) => {
@@ -202,7 +187,7 @@ const deviceStep = z.object({ kind:z.literal("device"), name:z.string().min(1), 
 const linkStep = z.object({ kind:z.literal("link"), device1:z.string().min(1), interface1:z.string().min(1), device2:z.string().min(1), interface2:z.string().min(1), cable:z.enum(["straight","cross","roll","fiber","phone","cable","serial","auto","console","wireless","coaxial"]).default("auto") });
 const pcStep = z.object({ kind:z.literal("pc"), device:z.string().min(1), ip:z.string().optional(), mask:z.string().optional(), gateway:z.string().optional(), dns:z.string().optional(), dhcp:z.boolean().optional() });
 server.registerTool("pt_apply_batch", {
- description:"Ejecuta hasta 40 pasos ordenados de dispositivos, cables e IP en un solo script PT. Verifica topología, omite existentes compatibles y detiene al primer fallo. IP enviada no equivale a IP verificada. dry_run solo lee inventario.",
+ description:"Batch up to 40 steps. Verify topology, skip compatible items, stop on failure. Check IP separately. dry_run only reads inventory.",
  inputSchema:{steps:z.array(z.discriminatedUnion("kind",[deviceStep,linkStep,pcStep])).min(1).max(40),dry_run:z.boolean().default(false)},
 }, async ({steps,dry_run})=>{
  for(const s of steps) if(s.kind==="pc"&&(Boolean(s.ip)!==Boolean(s.mask)||(s.dhcp===true&&Boolean(s.ip)))) return text({ok:false,error:"IP y máscara juntas; no combinar IP estática con DHCP activo."},true);
@@ -222,7 +207,7 @@ server.registerTool("pt_apply_batch", {
 });
 type NetworkSnapshot = {deviceCount:number;connectionCount:number;devices:{name:string;model:string;type:number;ports:string[]}[];connections:{from:string;fromPort:string;to:string;toPort:string;cable:unknown}[]};
 server.registerTool("pt_topology_summary",{
- description:"Inventario fresco compacto: cantidades y revisión SHA-256 de dispositivos/puertos/cables visibles. known_revision indica cambios. No representa IP, IOS ni enlaces no expuestos.",
+ description:"Fresh counts and SHA-256 of visible devices, ports and links. Compare known_revision. Excludes IP and IOS.",
  inputSchema:{known_revision:z.string().optional()},annotations:{readOnlyHint:true}
 },async({known_revision})=>{
  const r=await bridge.run(snip.getNetwork());if(!r.ok)return reply(r);

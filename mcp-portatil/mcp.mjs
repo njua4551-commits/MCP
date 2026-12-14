@@ -10,11 +10,12 @@ import { desktop, serveHttp, vmware } from './native.mjs';
 const script = fileURLToPath(import.meta.url);
 const require = createRequire(import.meta.url);
 const defaults = ['playwright', 'cisco-pt-mcp', 'windows-control-mcp', 'vmware'];
-const ids = [...defaults, 'desktop', 'vmware-visual-mcp'];
+const ids = [...defaults, 'desktop', 'vmware-visual-mcp', 'github'];
 const env = process.env;
-const vmEnv = ['MCP_PYTHON', 'VMRUN', 'VMRUN_PATH', 'VMWARE_HOST_TYPE', 'VMWARE_VMS_DIR',
+const vmEnv = ['MCP_PYTHON', 'VMRUN', 'VMRUN_PATH', 'VMWARE_HOST_TYPE', 'VMWARE_VMS_DIR', 'VMWARE_COMPACT',
   'VMWARE_SCREENSHOT_DIR', 'VMWARE_GUEST_USER', 'VMWARE_GUEST_PASS'];
 const serverEnv = {
+  github: ['MCP_GITHUB_TOKEN_FILE', 'GITHUB_PERSONAL_ACCESS_TOKEN'],
   desktop: ['MCP_DESKTOP_BIN', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS',
     'AT_SPI_BUS_ADDRESS', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK', 'XDG_RUNTIME_DIR',
     'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'COMPUTER_USE_LINUX_INDICATOR', 'COMPUTER_USE_LINUX_INDICATOR_BIN'],
@@ -23,7 +24,7 @@ const serverEnv = {
   'windows-control-mcp': ['MCP_GUEST_URL', 'MCP_GUEST_TOKEN_FILE', 'MCP_GUEST_DIR', 'MCP_GUEST_TOKEN',
     'GUEST_MCP_URL', 'GUEST_MCP_TOKEN'],
   playwright: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_MCP_EXECUTABLE_PATH', 'PLAYWRIGHT_MCP_OUTPUT_DIR'],
-  'cisco-pt-mcp': ['PT_MCP_PORT', 'PT_MCP_TOKEN', 'PT_MCP_TIMEOUT_MS'],
+  'cisco-pt-mcp': ['PT_MCP_PORT', 'PT_MCP_TOKEN', 'PT_MCP_TIMEOUT_MS', 'PT_MCP_NETWORK_VIEW'],
 };
 const envPrefixes = { desktop: 'COMPUTER_USE_LINUX_', vmware: 'VMWARE_', playwright: 'PLAYWRIGHT_',
   'windows-control-mcp': 'MCP_GUEST_', 'cisco-pt-mcp': 'PT_MCP_' };
@@ -108,46 +109,6 @@ function guestSettings() {
   return { url, token };
 }
 
-// El SDK codifica stdio y Streamable HTTP; el intermediario conserva IDs, capacidades y contenido.
-async function guest() {
-  const { url, token } = guestSettings();
-  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
-  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
-  const local = new StdioServerTransport();
-  const http = new StreamableHTTPClientTransport(url, {
-    requestInit: { headers: { Authorization: `Bearer ${token}` }, redirect: 'error' }
-  });
-  let initId, closing = false;
-  const close = async () => {
-    if (closing) return;
-    closing = true;
-    const deadline = setTimeout(() => process.exit(), 1800).unref();
-    try { await http.terminateSession(); } catch { /* La VM puede estar apagada. */ }
-    await http.close();
-    await local.close();
-    clearTimeout(deadline);
-  };
-  local.onmessage = m => {
-    if (m.method === 'initialize') initId = m.id;
-    http.send(m).catch(e => {
-      if ('method' in m && 'id' in m && !closing) {
-        const message = `VMware: comprueba URL, red y token${e.code > 0 ? ` (HTTP ${e.code})` : ''}.`;
-        local.send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message } }).catch(close);
-      }
-    });
-  };
-  http.onmessage = m => {
-    if (m.id === initId && m.result?.protocolVersion) http.setProtocolVersion(m.result.protocolVersion);
-    local.send(m).catch(close);
-  };
-  local.onerror = () => { console.error('Entrada stdio inválida.'); void close(); };
-  await http.start();
-  await local.start();
-  process.stdin.once('end', close);
-  process.once('SIGINT', close);
-  process.once('SIGTERM', close);
-}
-
 function chromiumExecutable() {
   if (env.PLAYWRIGHT_MCP_EXECUTABLE_PATH) {
     if (!existsSync(env.PLAYWRIGHT_MCP_EXECUTABLE_PATH))
@@ -168,7 +129,11 @@ function chromiumExecutable() {
 }
 
 async function serve(id) {
-  if (id === 'windows-control-mcp') return guest();
+  if (id === 'windows-control-mcp' || id === 'github') {
+    const settings = id === 'github' ? undefined : guestSettings();
+    const { serveRemote } = await import('./remote.mjs');
+    return serveRemote(settings);
+  }
   if (id === 'vmware' || id === 'vmware-visual-mcp') return vmware(id === 'vmware-visual-mcp');
   if (id === 'desktop') return desktop();
   if (id === 'cisco-pt-mcp') {
@@ -230,6 +195,9 @@ async function clientCommand(op, id, tool, raw) {
       if (op === 'list-names') console.log(JSON.stringify(tools.map(t => t.name)));
       else print(tools);
     } else {
+      // Discover native paging/projection before calling a Windows guest (older builds lack it).
+      if (id === 'windows-control-mcp' && ['list_dir', 'list_services', 'list_windows'].includes(tool))
+        await client.listTools();
       const result = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: 180000 });
       if (op === 'call-compact') console.log(JSON.stringify(compactResult(result)));
       else print(result);

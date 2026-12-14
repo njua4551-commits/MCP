@@ -48,8 +48,9 @@ for (var i = 0; i < cmds.length; i++) {
 }
 d.enterCommand("write memory", "enable");
 return { device: ${j(device)}, commandsSent: sent };`;
-export const getNetwork = () => `
+export const getNetwork = (view = "full", device) => `
 var net = ipc.network();
+var view = ${j(view)}, selected = ${j(device)};
 function ownerOf(port) {
   try {
     if (typeof port.getOwnerDevice === "function") {
@@ -59,25 +60,41 @@ function ownerOf(port) {
   } catch (e) {}
   return null;
 }
-var devices = [], connections = [], portOwner = {};
-for (var i = 0; i < net.getDeviceCount(); i++) {
-  var d = net.getDeviceAt(i), ports = [];
-  for (var k = 0; k < d.getPortCount(); k++) {
+var devices = [], connections = [], portOwner = {}, count = net.getDeviceCount();
+var indexed = view === "full" && selected === null;
+function scan(d, name, ports) {
+  for (var k = 0, size = d.getPortCount(); k < size; k++) {
     var p = d.getPortAt(k); if (!p) continue;
     var key = p.getName();
-    if (Object.prototype.hasOwnProperty.call(portOwner, key) && portOwner[key] !== d.getName()) portOwner[key] = null;
-    else portOwner[key] = d.getName();
-    ports.push(p.getName());
+    if (Object.prototype.hasOwnProperty.call(portOwner, key) && portOwner[key] !== name) portOwner[key] = null;
+    else portOwner[key] = name;
+    if (ports) ports.push(key);
   }
-  devices.push({ name: d.getName(), model: d.getModel(), type: d.getType(), ports: ports });
 }
-for (var l = 0; l < net.getLinkCount(); l++) {
+function fallback(key) {
+  if (!indexed) {
+    for (var i = 0; i < count; i++) {
+      var d = net.getDeviceAt(i);
+      scan(d, d.getName(), null);
+    }
+    indexed = true;
+  }
+  return Object.prototype.hasOwnProperty.call(portOwner, key) ? portOwner[key] : null;
+}
+for (var i = 0; i < count; i++) {
+  var d = net.getDeviceAt(i), name = d.getName();
+  if (selected !== null && selected !== name) continue;
+  var entry = { name: name, model: d.getModel(), type: d.getType() };
+  if (view === "full") scan(d, name, entry.ports = []);
+  devices.push(entry);
+}
+if (view === "devices") return { deviceCount: devices.length, devices: devices };
+for (var l = 0, links = net.getLinkCount(); l < links; l++) {
   var lk = net.getLinkAt(l), a = lk.getPort1(), b = lk.getPort2();
-  connections.push({
-    from: ownerOf(a) || portOwner[a.getName()] || null, fromPort: a.getName(),
-    to: ownerOf(b) || portOwner[b.getName()] || null, toPort: b.getName(),
-    cable: lk.getConnectionType()
-  });
+  var pa = a.getName(), pb = b.getName();
+  var from = ownerOf(a) || fallback(pa), to = ownerOf(b) || fallback(pb);
+  if (selected === null || from === selected || to === selected)
+    connections.push({from: from, fromPort: pa, to: to, toPort: pb, cable: lk.getConnectionType()});
 }
 return { deviceCount: devices.length, devices: devices, connectionCount: connections.length, connections: connections };`;
 // --- EXPERIMENTAL: captura de salida de CLI (eventos asíncronos de PT) ---------------------------

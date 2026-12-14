@@ -1,4 +1,5 @@
 """Pruebas del kit desde fuera de su carpeta. Python 3.11+, Node 22+ y npm ci."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import time
 import tomllib
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -48,6 +50,15 @@ class Guest(BaseHTTPRequestHandler):
         if msg["method"] == "initialize":
             result = {"protocolVersion": msg["params"]["protocolVersion"], "capabilities": {"tools": {}},
                       "serverInfo": {"name": "invitado-de-prueba", "version": "1"}}
+        elif msg["method"] == "tools/list":
+            result = {"tools": [{"name": "list_dir", "inputSchema": {
+                "type": "object", "properties": {"path": {"type": "string"}}}}]}
+        elif msg["method"] == "tools/call" and msg["params"]["name"] == "list_dir":
+            if msg["params"]["arguments"] != {"path": "demo"}:
+                self.send_error(400)
+                return
+            text = json.dumps([{"name": "a", "type": "file", "size": 42}, {"name": "b", "error": "denied"}])
+            result = {"content": [{"type": "text", "text": text}], "structuredContent": {"result": text}}
         elif msg["method"] == "tools/call" and msg["params"]["name"] == "echo":
             result = {"content": [{"type": "text", "text": msg["params"]["arguments"]["text"]}]}
         else:
@@ -69,7 +80,7 @@ class Portabilidad(unittest.TestCase):
             script = (Path(directory) / "mcp.mjs").resolve()
             cfg = lambda *args: cli("config", *args, script=script).stdout
             self.assertEqual(set(json.loads(cfg())["mcp"]["servers"]), DEFAULTS)
-            ids = ["desktop", "vmware-visual-mcp", "windows-control-mcp"]
+            ids = ["desktop", "vmware-visual-mcp", "windows-control-mcp", "github"]
             opencode = json.loads(cfg("opencode", *ids))["mcp"]["servers"]
             generic = json.loads(cfg("json", *ids))["mcpServers"]
             vscode = json.loads(cfg("vscode", *ids))["servers"]
@@ -82,6 +93,7 @@ class Portabilidad(unittest.TestCase):
                 for settings in [generic, vscode, codex]:
                     self.assertEqual([settings[id]["command"], *settings[id]["args"]], [node, *expected])
             self.assertIn("MCP_GUEST_TOKEN_FILE", codex["windows-control-mcp"]["env_vars"])
+            self.assertIn("MCP_GITHUB_TOKEN_FILE", codex["github"]["env_vars"])
             self.assertEqual(set(json.loads(cfg("json", "guest-vmware-mcp"))["mcpServers"]), {"windows-control-mcp"})
 
     def test_catalogo_vmware_y_versiones_mcp(self):
@@ -97,6 +109,28 @@ class Portabilidad(unittest.TestCase):
             self.assertEqual(init["protocolVersion"], version)
             self.assertIn("vm_list", {t["name"] for t in tools["tools"]})
 
+    def test_vmware_consulta_unica_y_estado_fresco(self):
+        spec = importlib.util.spec_from_file_location("vmware", KIT / "vmware/server.py")
+        vm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vm)
+        with tempfile.TemporaryDirectory(prefix="VMs MCP ") as directory:
+            vm.VMS_DIR = Path(directory)
+            a = vm.VMS_DIR / "Uno" / "A.vmx"
+            a.parent.mkdir()
+            a.touch()
+            (vm.VMS_DIR / "B.vmx").touch()
+            vm.vmrun = Mock(side_effect=[(True, str(a)), (True, ""), (True, str(a))])
+            result, error = vm.call_tool("vm_state", {"vm": ["a", "B", "C"]})
+            self.assertFalse(error)
+            self.assertEqual(json.loads(result), {"a": "encendida", "B": "apagada", "C": "no encontrada"})
+            vm.vmrun.assert_called_once_with("list", timeout=30)
+            self.assertEqual(vm.call_tool("vm_state", {"vm": str(a)}), ("apagada", False))
+            grouped, _ = vm.call_tool("vm_list", {"compact": True})
+            self.assertEqual(json.loads(grouped), {"encendida": ["A"], "apagada": ["B"]})
+
+    def test_campos_github_sin_red(self):
+        subprocess.run([NODE, KIT / "tests/remote.mjs"], check=True, timeout=15)
+
     def test_estado_del_puente_cisco_sin_packet_tracer(self):
         result = cli("call", "cisco-pt-mcp", "pt_status", env={"PT_MCP_PORT": "0"})
         status = json.loads(json.loads(result.stdout)["content"][0]["text"])
@@ -111,6 +145,14 @@ class Portabilidad(unittest.TestCase):
             env = {"MCP_GUEST_URL": f"http://127.0.0.1:{server.server_port}/mcp", "MCP_GUEST_TOKEN": server.token}
             result = cli("call", "windows-control-mcp", "echo", '{"text":"prueba"}', env=env)
             self.assertEqual(json.loads(result.stdout)["content"][0]["text"], "prueba")
+            for options in [{"path": "demo"}, {"path": "demo", "compact": False}]:
+                response = cli("call", "windows-control-mcp", "list_dir", json.dumps(options), env=env)
+                data = json.loads(response.stdout)
+                text = data["content"][0]["text"]
+                self.assertEqual(data["structuredContent"]["result"], text)
+                first, second = json.loads(text)
+                self.assertEqual("size" in first, "compact" in options)
+                self.assertEqual(second, {"name": "b", "error": "denied"})
             env = {"GUEST_MCP_URL": env["MCP_GUEST_URL"], "GUEST_MCP_TOKEN": server.token,
                    "MCP_GUEST_URL": "", "MCP_GUEST_TOKEN": "", "MCP_GUEST_TOKEN_FILE": "", "MCP_GUEST_DIR": ""}
             self.assertIn("anterior", cli("call", "windows-control-mcp", "echo", '{"text":"anterior"}', env=env).stdout)
@@ -174,8 +216,23 @@ class Portabilidad(unittest.TestCase):
                         time.sleep(0.2)
                 else:
                     self.fail("No arrancó el servicio en Windows")
-                names = cli("list-names", "windows-control-mcp", env={"MCP_GUEST_URL": base + "/mcp", "MCP_GUEST_TOKEN": token})
+                guest = {"MCP_GUEST_URL": base + "/mcp", "MCP_GUEST_TOKEN": token}
+                names = cli("list-names", "windows-control-mcp", env=guest)
                 self.assertIn("get_system_info", json.loads(names.stdout))
+                for index in range(61):
+                    (Path(directory) / f"test-{index:02d}.txt").touch()
+                def files(**options):
+                    args = {"path": directory, "name_filter": "TEST-", **options}
+                    output = cli("call", "windows-control-mcp", "list_dir", json.dumps(args), env=guest)
+                    return json.loads(json.loads(output.stdout)["content"][0]["text"])
+                page = files()
+                self.assertEqual((page["total"], len(page["items"]), page["next_offset"]), (61, 60, 60))
+                last = files(offset=page["next_offset"])
+                self.assertIsNone(last["next_offset"])
+                self.assertEqual(last["items"], [{"name": "test-60.txt", "type": "file"}])
+                full = files(compact=False)
+                self.assertEqual(len(full), 61)
+                self.assertIn("size", full[0])
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)

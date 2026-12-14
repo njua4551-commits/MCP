@@ -11,14 +11,10 @@
   "mcp": {
     "servers": {
       "github": {
-        "type": "remote",
-        "url": "https://api.githubcopilot.com/mcp/",
-        "disabled": true,
-        "oauth": false,
-        "headers": {
-          "Authorization": "Bearer {env:GITHUB_PERSONAL_ACCESS_TOKEN}",
-          "X-MCP-Tools": "search_repositories,get_file_contents,list_commits,get_commit,list_branches,create_branch,push_files,create_pull_request,pull_request_read,list_pull_requests,merge_pull_request,actions_list,actions_get,actions_run_trigger"
-        }
+        "type": "local",
+        "command": ["node", "mcp-portatil/mcp.mjs", "serve", "github"],
+        "protocol": "legacy",
+        "disabled": true
       },
       "desktop": {
         "type": "local",
@@ -28,11 +24,13 @@
       "cisco-pt-mcp": {
         "type": "local",
         "command": ["node", "mcp-portatil/mcp.mjs", "serve", "cisco-pt-mcp"],
+        "environment": { "PT_MCP_NETWORK_VIEW": "topology" },
         "disabled": true
       },
       "vmware": {
         "type": "local",
         "command": ["node", "mcp-portatil/mcp.mjs", "serve", "vmware"],
+        "environment": { "VMWARE_COMPACT": "1" },
         "disabled": true
       },
       "vmware-visual-mcp": {

@@ -307,8 +307,9 @@ def write_file(path: str, content: str, append: bool = False) -> str:
 
 
 @mcp.tool()
-def list_dir(path: str = "C:\\") -> str:
-    """Lista el contenido de un directorio con tipo, tamaño y fecha de modificación."""
+def list_dir(path: str = "C:\\", name_filter: str = "", compact: bool = False,
+             offset: int = 0, limit: int | None = None) -> str:
+    """Filter names before paging. compact: name/type, 60 per page. Partial results: items, total, next_offset. limit=0: all."""
     folder = Path(path)
     if not folder.exists():
         return f"No existe: {folder}"
@@ -317,27 +318,51 @@ def list_dir(path: str = "C:\\") -> str:
 
     entries = []
     try:
-        for item in sorted(folder.iterdir(), key=lambda p: (p.is_file(), p.name.lower())):
+        needle = name_filter.casefold()
+        with os.scandir(folder) as scan:
+            items = [item for item in scan if needle in item.name.casefold()]
+        items.sort(key=lambda item: (item.is_file(), item.name.casefold()))
+        start = max(0, offset)
+        if limit is None:
+            limit = 60 if compact else 0
+        stop = start + limit if limit > 0 else len(items)
+        for item in items[start:stop]:
             try:
-                stat = item.stat()
-                entries.append(
-                    {
-                        "name": item.name,
-                        "type": "dir" if item.is_dir() else "file",
-                        "size": None if item.is_dir() else stat.st_size,
-                        "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
-                    }
-                )
+                is_dir = item.is_dir()
+                row = {"name": item.name, "type": "dir" if is_dir else "file"}
+                if not compact:
+                    stat = item.stat()
+                    row["size"] = None if is_dir else stat.st_size
+                    row["modified"] = datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")
+                entries.append(row)
             except OSError as exc:
                 entries.append({"name": item.name, "error": str(exc)})
     except PermissionError as exc:
         return f"Sin permiso para listar {folder}: {exc}"
+    if start or stop < len(items):
+        page = {"items": entries, "total": len(items), "next_offset": stop if stop < len(items) else None}
+        return json.dumps(page, ensure_ascii=False, separators=(",", ":"))
     return json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
-def get_system_info() -> str:
-    """Resumen del guest: usuario, sesión, OS, CPU/RAM, discos, IPs y pantalla."""
+def get_system_info(quick: bool = False) -> str:
+    """Guest identity and screen. quick skips CPU sampling, RAM, disks and network."""
+    info = {
+        "hostname": socket.gethostname(),
+        "user": f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}",
+        "os": platform.platform(),
+        "python": sys.version.split()[0],
+        "pid": os.getpid(),
+        "session_id": _session_id(),
+        "uptime_hours": round((time.time() - psutil.boot_time()) / 3600, 1),
+        "screen": {
+            "width": user32.GetSystemMetrics(0),
+            "height": user32.GetSystemMetrics(1),
+        },
+    }
+    if quick:
+        return json.dumps(info, ensure_ascii=False, separators=(",", ":"))
     memory = psutil.virtual_memory()
     disks = []
     for part in psutil.disk_partitions(all=False):
@@ -352,18 +377,7 @@ def get_system_info() -> str:
                 "free_gb": round(usage.free / 1073741824, 1),
             }
         )
-    info = {
-        "hostname": socket.gethostname(),
-        "user": f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}",
-        "os": platform.platform(),
-        "python": sys.version.split()[0],
-        "pid": os.getpid(),
-        "session_id": _session_id(),
-        "uptime_hours": round((time.time() - psutil.boot_time()) / 3600, 1),
-        "screen": {
-            "width": user32.GetSystemMetrics(0),
-            "height": user32.GetSystemMetrics(1),
-        },
+    info.update({
         "cpu": {
             "cores": psutil.cpu_count(logical=True),
             "percent": psutil.cpu_percent(interval=0.3),
@@ -380,31 +394,27 @@ def get_system_info() -> str:
             for addr in addrs
             if addr.family == socket.AF_INET and not addr.address.startswith("127.")
         ],
-    }
+    })
     return json.dumps(info, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
-def list_services(name_filter: str = "") -> str:
-    """Lista servicios de Windows (nombre, estado, inicio) filtrados por texto."""
+def list_services(name_filter: str = "", compact: bool = False) -> str:
+    """Filter by service or display name. compact returns name and status."""
     services = []
-    needle = name_filter.lower()
+    needle = name_filter.casefold()
     for service in psutil.win_service_iter():
         try:
-            data = service.as_dict()
+            name = service.name()
+            display = service.display_name()
+            if needle and needle not in f"{name} {display}".casefold():
+                continue
+            row = {"name": name, "status": service.status()}
+            if not compact:
+                row.update(display_name=display, start_type=service.start_type())
+            services.append(row)
         except (psutil.AccessDenied, psutil.NoSuchProcess):
             continue
-        haystack = f"{data.get('name', '')} {data.get('display_name', '')}".lower()
-        if needle and needle not in haystack:
-            continue
-        services.append(
-            {
-                "name": data.get("name"),
-                "display_name": data.get("display_name"),
-                "status": data.get("status"),
-                "start_type": data.get("start_type"),
-            }
-        )
     return json.dumps(services, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -581,9 +591,10 @@ def set_clipboard(text: str) -> str:
 
 
 @mcp.tool()
-def list_windows() -> str:
-    """Lista ventanas visibles con título, PID, estado y rectángulo en pantalla."""
+def list_windows(title_filter: str = "", compact: bool = False) -> str:
+    """Visible windows by title substring. compact skips pixel rectangles."""
     windows = []
+    needle = title_filter.casefold()
 
     class RECT(ctypes.Structure):
         _fields_ = [
@@ -601,23 +612,17 @@ def list_windows() -> str:
             return True
         buffer = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buffer, length + 1)
-        rect = RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        if needle and needle not in buffer.value.casefold():
+            return True
         pid = ctypes.c_ulong()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        windows.append(
-            {
-                "title": buffer.value,
-                "pid": pid.value,
-                "minimized": bool(user32.IsIconic(hwnd)),
-                "rect": {
-                    "left": rect.left,
-                    "top": rect.top,
-                    "width": rect.right - rect.left,
-                    "height": rect.bottom - rect.top,
-                },
-            }
-        )
+        row = {"title": buffer.value, "pid": pid.value, "minimized": bool(user32.IsIconic(hwnd))}
+        if not compact:
+            rect = RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            row["rect"] = {"left": rect.left, "top": rect.top,
+                           "width": rect.right - rect.left, "height": rect.bottom - rect.top}
+        windows.append(row)
         return True
 
     user32.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(callback), None)

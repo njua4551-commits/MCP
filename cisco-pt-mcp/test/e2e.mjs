@@ -5,6 +5,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const PORT = 38000 + Math.floor(Math.random() * 1000); // puerto aleatorio: evita choques con servidores huérfanos
 const BASE = `http://127.0.0.1:${PORT}`;
+const portable = process.argv.includes("--portable");
+let portReads = 0;
 
 // ---- ipc simulado (sólo lo que usan los snippets) ----
 function makeIpc() {
@@ -17,7 +19,7 @@ function makeIpc() {
     Object.assign(d, {
       getName: () => d._name, setName: (x) => { d._name = x; }, getModel: () => model, getType: () => type,
       skipBoot() {}, setDhcpFlag(b) { d.dhcp = b; },
-      getPortCount: () => d.ports.length, getPortAt: (i) => d.ports[i], getPort: (nm) => d.ports.find(p => p.n === nm),
+      getPortCount: () => d.ports.length, getPortAt: (i) => { portReads++; return d.ports[i]; }, getPort: (nm) => d.ports.find(p => p.n === nm),
       enterCommand(c, m) { d.cmds.push([c, m]); },
       getCommandLine() {
         const h = {};
@@ -56,7 +58,11 @@ async function pollLoop() {
   }
 }
 
-const transport = new StdioClientTransport({ command: "npx", args: ["tsx", "src/server.ts"], env: { ...process.env, PT_MCP_PORT: String(PORT) }, stderr: "pipe" });
+const launch = portable
+  ? { command: process.execPath, args: ["../mcp-portatil/mcp.mjs", "serve", "cisco-pt-mcp"] }
+  : { command: "npx", args: ["tsx", "src/server.ts"] };
+const transport = new StdioClientTransport({ ...launch, env: { ...process.env, PT_MCP_PORT: String(PORT),
+  PT_MCP_NETWORK_VIEW: portable ? "topology" : "full" }, stderr: "pipe" });
 const client = new Client({ name: "e2e", version: "0" });
 await client.connect(transport);
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args });
@@ -82,7 +88,22 @@ for (const [name, model, x, y] of [["SW1","2960-24TT",200,100],["PC1","PC-PT",10
 assert.ok(!(await call("pt_add_link", { device1:"PC1", interface1:"FastEthernet0", device2:"SW1", interface2:"FastEthernet0/1", cable:"straight" })).isError);
 assert.ok(!(await call("pt_add_link", { device1:"PC2", interface1:"FastEthernet0", device2:"SW1", interface2:"FastEthernet0/2", cable:"straight" })).isError);
 assert.ok(!(await call("pt_configure_pc", { device:"PC1", ip:"192.168.1.10", mask:"255.255.255.0", gateway:"192.168.1.1" })).isError);
-const net = json(await call("pt_get_network"));
+const net = json(await call("pt_get_network", portable ? { view: "full" } : {}));
+assert.ok(portReads > 0);
+portReads = 0;
+const topology = json(await call("pt_get_network", portable ? {} : { view: "topology" }));
+assert.deepEqual(topology.connections, net.connections);
+const inventory = json(await call("pt_get_network", { view: "devices" }));
+assert.deepEqual(inventory.devices, net.devices.map(({ ports, ...d }) => d));
+assert.deepEqual(topology.devices, inventory.devices);
+assert.equal(portReads, 0);
+assert.ok(!("connections" in inventory));
+const scoped = json(await call("pt_get_network", { view: "topology", device: "PC1" }));
+assert.equal(scoped.deviceCount, 1);
+assert.equal(scoped.devices[0].name, "PC1");
+assert.ok(!("ports" in scoped.devices[0]));
+assert.deepEqual(scoped.connections, [net.connections[0]]);
+assert.deepEqual(json(await call("pt_get_network", {device: 'missing"'})).devices, []);
 assert.equal(net.deviceCount, 4); assert.equal(net.connectionCount, 2);
 assert.deepEqual([net.connections[0].from, net.connections[0].to], ["PC1", "SW1"]);
 console.log("✔ add_device / add_link / configure_pc / get_network:", net.deviceCount, "dispositivos,", net.connectionCount, "cables");
@@ -113,8 +134,13 @@ r = await call("pt_run_show", { device: "SW1", command: "show mac address-table"
 r = await call("pt_configure_ios", { device: "SW1", commands: ["hostname S1", "", "vlan 10"] }); assert.equal(json(r).commandsSent, 2);
 console.log("✔ execute_js / pt_ping / pt_run_show / configure_ios (con eventos simulados)");
 
-// 6) captura (en Linux debe fallar con mensaje claro)
-r = await call("pt_capture"); assert.ok(r.isError && /Windows/.test(r.text)); console.log("✔ pt_capture → mensaje claro fuera de Windows");
+// 6) El simulador no expone la API del lienzo. No capturar el escritorio real de Windows.
+if (process.platform !== "win32") {
+  r = await call("pt_capture");
+  assert.ok(r.isError);
+  assert.match(r.text, portable ? /getWorkspaceImage/ : /Windows/);
+  console.log("✔ pt_capture → mensaje claro fuera de Windows");
+}
 
 // 7) serialización: 5 comandos concurrentes
 const rs = await Promise.all([1,2,3,4,5].map(i => call("pt_execute_js", { code: `return ${i}` })));

@@ -84,6 +84,13 @@ retoma la carpeta del host automáticamente.
 Sistema: `run_powershell`, `run_command`, `get_system_info`, `list_services`,
 `read_file`, `write_file`, `list_dir`.
 
+El adaptador portátil activa `compact` para los tres listados. Las llamadas HTTP directas mantienen el detalle completo salvo que se pida `compact: true`.
+
+- `list_dir`: `name_filter` filtra antes de paginar. En modo compacto devuelve nombre y tipo, hasta 60 entradas por defecto. Una página parcial devuelve `items`, `total` y `next_offset`; pasa ese valor como `offset` hasta recibir `null`. `limit: 0` pide todo desde el desplazamiento actual. `compact: false` incluye tamaño y fecha.
+- `list_services`: `name_filter` busca en el nombre interno y el visible. El modo compacto devuelve nombre interno y estado.
+- `list_windows`: `title_filter` busca en el título. Usa `compact: false` cuando necesites las coordenadas de la ventana.
+- `get_system_info`: `quick: true` consulta identidad y pantalla sin medir CPU, memoria, discos ni red.
+
 GUI: `screenshot`, `save_evidence`, `click`, `move_mouse`, `drag`, `scroll`,
 `type_text`, `press_keys`, `list_windows`, `focus_window`, `get_clipboard`,
 `set_clipboard`.

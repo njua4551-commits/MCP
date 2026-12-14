@@ -29,7 +29,7 @@ Genera el formato **en el equipo donde corre el cliente**. El resultado contiene
 
 Puedes seleccionar servidores: `node mcp.mjs config codex playwright cisco-pt-mcp`. Para otro cliente stdio, el ejecutable es Node y los argumentos son **tres entradas separadas**: la ruta absoluta a `mcp.mjs`, `serve` y el nombre del servidor.
 
-`node mcp.mjs config` imprime la configuración OpenCode de los cuatro servidores originales. `desktop` y `vmware-visual-mcp` se añaden **por nombre**. La configuración de Codex incluye `env_vars` para heredar por nombre los ajustes del servidor, sin copiar sus valores.
+`node mcp.mjs config` imprime la configuración OpenCode de los cuatro servidores originales. `desktop`, `github` y `vmware-visual-mcp` se añaden **por nombre**. La configuración de Codex incluye `env_vars` para heredar por nombre los ajustes del servidor, sin copiar sus valores.
 
 ### Escritorio nativo
 
@@ -81,12 +81,22 @@ mcp-ia list-names desktop
 
 ## Qué necesita cada servidor
 
+- **`github`**: `node mcp.mjs config opencode github`. Define `MCP_GITHUB_TOKEN_FILE` (ruta absoluta a un archivo privado) o `GITHUB_PERSONAL_ACCESS_TOKEN` en el entorno. El adaptador conecta con `https://api.githubcopilot.com/mcp/` y solicita las 14 herramientas de `remote.mjs`, incluidas las de escritura. Los permisos dependen del token.
 - **`playwright`**: Chromium headless, con un perfil aislado por cliente. Detecta el navegador instalado por Playwright. Opcionales: `PLAYWRIGHT_MCP_EXECUTABLE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_MCP_OUTPUT_DIR`. La salida predeterminada está en `mcp-portatil/playwright`, dentro del directorio temporal del sistema.
 - **`cisco-pt-mcp`**: Packet Tracer y el servidor deben compartir el mismo `localhost`. Lo más rápido: `Extensions → Scripting → Configure PT Script Module → Add` e importa `cisco/MCP-Bridge.pts` (ya trae el módulo, la interfaz y los permisos). Si prefieres montarlo a mano, en `Extensions → Scripting → Edit File Script Module` carga `main.js`, `runcode.js` y `interface/bridge.html` de `cisco/pt-extension/`; guarda y vuelve a abrir el `.pkt`. Después, `Extensions → MCP Bridge`, conecta al puerto `37101`. `pt_status` debe indicar `packetTracerConnected: true`; `listening: true` por sí solo no basta. Si cambias `PT_MCP_PORT` o `PT_MCP_TOKEN`, ajusta también la extensión. `pt_capture` solicita un PNG del lienzo a la API de Packet Tracer; en Windows también puede capturar la ventana.
 - **`vmware`**: se ejecuta en el **host** con Python 3 y `vmrun` de Workstation (Windows/Linux) o Fusion (macOS). Busca `vmrun` en el `PATH` y en las rutas del fabricante. `VMWARE_VMS_DIR` selecciona la carpeta de las máquinas. Puedes fijar `MCP_PYTHON`, `VMRUN` y `VMWARE_HOST_TYPE` (`ws`/`fusion`). `vm_run_cmd` actúa en un invitado Windows con VMware Tools y las credenciales `VMWARE_GUEST_USER` y `VMWARE_GUEST_PASS`.
 - **`vmware-visual-mcp`**: requiere un **host Windows** y el repositorio completo. Sigue los dos [comandos de instalación en PowerShell](../README.md#instalación-manual-en-windows-sin-el-kit) de VMware. El lanzador encuentra ese entorno. En otros hosts usa `vmware` + `desktop` para sus propias ventanas, o el MCP visual de un Windows por HTTP.
 - **`windows-control-mcp`**: el servicio MCP existente debe estar activo en una VM Windows accesible desde el cliente. Para controlar el escritorio, la sesión debe estar desbloqueada. El adaptador usa Streamable HTTP con Bearer y lo presenta a la IA por stdio. En clientes que solo aceptan MCP remoto también puedes registrar directamente la URL del servicio con su cabecera de autenticación.
 - **`desktop`**: [instala el controlador nativo](#escritorio-nativo) en el sistema que tiene la sesión gráfica.
+
+### Consultas compactas
+
+El servidor selecciona los datos antes de enviarlos al cliente. Esto también funciona desde la IA, sin usar `call-compact`.
+
+- **GitHub**: `get_file_contents` devuelve nombre y tipo en directorios; los archivos conservan su contenido. `list_commits` pide `sha,commit` y `list_pull_requests` pide `number,title,state,draft`. Usa `fields` para elegir columnas o `compact: false` para recuperar la respuesta original.
+- **VMware**: `vm_state` admite `{"vm":["Servidor","Cliente"]}` (hasta 100 nombres o rutas `.vmx`) y consulta `vmrun list` una sola vez por lote. `vm_list` con `compact: true` agrupa los nombres por estado. `VMWARE_COMPACT=1` lo activa por defecto. Para iniciar el servidor directamente: `python3 -B -X utf8 vmware/server.py`.
+- **Cisco**: `PT_MCP_NETWORK_VIEW=topology` omite la lista de puertos por defecto. [Vistas y filtros](../cisco-pt-mcp/README.md#operaciones-compactas).
+- **Windows**: el adaptador activa `compact` en `list_dir`, `list_services` y `list_windows`. Usa `compact: false` para ver detalles. Con servicios antiguos reduce las columnas localmente; [los filtros nuevos y la paginación](../windows-control-mcp/README.md#herramientas) requieren actualizar el invitado.
 
 ### Conectar otro cliente a una VM existente
 

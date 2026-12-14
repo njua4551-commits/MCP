@@ -23,6 +23,7 @@ generada con rutas absolutas. [Claude, Codex, Cursor, VS Code y otros clientes](
 
 | MCP | Tipo | Lenguaje | Qué hace |
 |---|---|---|---|
+| `github` | stdio → HTTP oficial | Node | [Adaptador con campos seleccionables](mcp-portatil/README.md#consultas-compactas) para archivos, commits, pull requests y Actions. |
 | `vmware` / `vmware-visual-mcp` | local (stdio) | Python | `vmware` gestiona Workstation en Windows/Linux y Fusion en Mac. La versión visual controla la ventana de Workstation en un host Windows. |
 | `windows-control-mcp` | stdio en el kit, HTTP en la VM | Python | Corre dentro de Windows: PowerShell, archivos, portapapeles, capturas y control del escritorio del invitado. |
 | `cisco-pt-mcp` | local (stdio) | TypeScript/Node | Controla Packet Tracer vía su API de scripting y un puente HTTP: crear topologías, configurar PCs/IOS, ping, capturas. |
