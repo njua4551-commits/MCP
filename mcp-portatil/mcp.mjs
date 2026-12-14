@@ -9,13 +9,19 @@ import { desktop, serveHttp, vmware, windowsControl, workspace } from './native.
 
 const script = fileURLToPath(import.meta.url);
 const require = createRequire(import.meta.url);
-const defaults = ['playwright', 'cisco-pt-mcp', 'windows-control-mcp', 'vmware'];
+const env = process.env;
+const guestEnv = ['MCP_GUEST_URL', 'MCP_GUEST_TOKEN_FILE', 'MCP_GUEST_DIR', 'MCP_GUEST_TOKEN',
+  'GUEST_MCP_URL', 'GUEST_MCP_TOKEN'];
+// Los perfiles anteriores elegían el invitado ante cualquier ajuste remoto.
+const windows = process.platform === 'win32' && !guestEnv.some(k => env[k]) &&
+  !existsSync(join(homedir(), '.mcp-portatil', 'last_ip.txt')) ? 'windows-sistema' : 'windows-vm';
+const defaults = ['playwright', 'cisco-packet-tracer', windows, 'vmware'];
 const osName = { win32: 'windows', linux: 'linux' }[process.platform];
 const real = osName ? `${osName}-real` : 'desktop';
 const virtual = osName && `${osName}-virtual`;
 const all = [...defaults, 'github', real, ...(virtual ? [virtual] : [])];
-const ids = [...new Set([...all, 'desktop', 'vmware-visual-mcp'])];
-const env = process.env;
+const ids = [...new Set([...all, 'windows-vm', ...(process.platform === 'win32' ? ['windows-sistema'] : []),
+  'desktop', 'vmware-visual-mcp'])];
 const vmEnv = ['MCP_PYTHON', 'VMRUN', 'VMRUN_PATH', 'VMWARE_HOST_TYPE', 'VMWARE_VMS_DIR', 'VMWARE_COMPACT',
   'VMWARE_SCREENSHOT_DIR', 'VMWARE_GUEST_USER', 'VMWARE_GUEST_PASS'];
 const serverEnv = {
@@ -25,14 +31,14 @@ const serverEnv = {
     'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'COMPUTER_USE_LINUX_INDICATOR', 'COMPUTER_USE_LINUX_INDICATOR_BIN'],
   vmware: vmEnv,
   'vmware-visual-mcp': ['MCP_PYTHON', 'VMRUN_PATH', 'VM_USER', 'VM_PASS', 'VMX_PATH'],
-  'windows-control-mcp': ['MCP_PYTHON', 'MCP_WINDOWS_PYTHON', 'WINDOWS_CONTROL_HOME', 'MCP_GUEST_URL', 'MCP_GUEST_TOKEN_FILE', 'MCP_GUEST_DIR', 'MCP_GUEST_TOKEN',
-    'GUEST_MCP_URL', 'GUEST_MCP_TOKEN'],
+  'windows-sistema': ['MCP_PYTHON', 'MCP_WINDOWS_PYTHON', 'WINDOWS_CONTROL_HOME'],
+  'windows-vm': guestEnv,
   playwright: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_MCP_EXECUTABLE_PATH', 'PLAYWRIGHT_MCP_OUTPUT_DIR'],
-  'cisco-pt-mcp': ['PT_MCP_PORT', 'PT_MCP_TOKEN', 'PT_MCP_TIMEOUT_MS', 'PT_MCP_NETWORK_VIEW'],
+  'cisco-packet-tracer': ['PT_MCP_PORT', 'PT_MCP_TOKEN', 'PT_MCP_TIMEOUT_MS', 'PT_MCP_NETWORK_VIEW'],
 };
 if (virtual) serverEnv[virtual] = ['MCP_PYTHON', 'MCP_WORKSPACE_BIN'];
 const envPrefixes = { desktop: 'COMPUTER_USE_LINUX_', vmware: 'VMWARE_', playwright: 'PLAYWRIGHT_',
-  'windows-control-mcp': 'MCP_GUEST_', 'cisco-pt-mcp': 'PT_MCP_' };
+  'windows-vm': 'MCP_GUEST_', 'cisco-packet-tracer': 'PT_MCP_' };
 function envNames(id) {
   if (id === real) id = 'desktop';
   const prefix = envPrefixes[id];
@@ -56,7 +62,8 @@ mcp-ia call-compact <servidor> <herramienta> [objeto JSON o - para stdin]
 Servidores: ${ids.join(', ')}`;
 
 function server(id) {
-  if (id === 'guest-vmware-mcp') return 'windows-control-mcp';
+  if (id === 'guest-vmware-mcp' || id === 'windows-control-mcp') return windows;
+  if (id === 'cisco-pt-mcp') return 'cisco-packet-tracer';
   if (!ids.includes(id)) throw new Error(`Servidor desconocido: ${id ?? '(vacío)'}. ${ids.join(', ')}`);
   return id;
 }
@@ -86,9 +93,9 @@ function config(format = 'opencode', selected) {
       const item = { type: 'local', command: [e.command, ...e.args] };
       if (suite) {
         Object.assign(item, { disabled: true, codemode: true, protocol: 'legacy' });
-        if (id === 'windows-control-mcp' || id === 'windows-real') item.timeout = { startup: 60000 };
+        if (['windows-sistema', 'windows-vm', 'windows-real'].includes(id)) item.timeout = { startup: 60000 };
         if (id === 'vmware') item.environment = { VMWARE_COMPACT: '1' };
-        if (id === 'cisco-pt-mcp') item.environment = { PT_MCP_NETWORK_VIEW: 'topology' };
+        if (id === 'cisco-packet-tracer') item.environment = { PT_MCP_NETWORK_VIEW: 'topology' };
       }
       settings.mcp.servers[id] = item;
     }
@@ -150,11 +157,8 @@ function chromiumExecutable() {
 }
 
 async function serve(id) {
-  // Una URL o carpeta explícita siempre selecciona el invitado, nunca el host.
-  if (id === 'windows-control-mcp' && process.platform === 'win32' &&
-      !serverEnv[id].some(k => k.includes('GUEST') && env[k]) &&
-      !existsSync(join(homedir(), '.mcp-portatil', 'last_ip.txt'))) return windowsControl();
-  if (id === 'windows-control-mcp' || id === 'github') {
+  if (id === 'windows-sistema') return windowsControl();
+  if (id === 'windows-vm' || id === 'github') {
     const settings = id === 'github' ? undefined : guestSettings();
     const { serveRemote } = await import('./remote.mjs');
     return serveRemote(settings);
@@ -162,7 +166,7 @@ async function serve(id) {
   if (id === 'vmware' || id === 'vmware-visual-mcp') return vmware(id === 'vmware-visual-mcp');
   if (id === 'desktop' || id === real) return desktop();
   if (id === virtual) return workspace();
-  if (id === 'cisco-pt-mcp') {
+  if (id === 'cisco-packet-tracer') {
     env.PT_MCP_TIMEOUT_MS ??= '62000';
     process.stdin.once('end', () => process.exit(0));
     return import('./cisco/dist/server.js');
@@ -223,7 +227,7 @@ async function clientCommand(op, id, tool, raw) {
       else print(tools);
     } else {
       // Discover native paging/projection before calling a Windows guest (older builds lack it).
-      if (id === 'windows-control-mcp' && ['list_dir', 'list_services', 'list_windows'].includes(tool))
+      if (id === 'windows-vm' && ['list_dir', 'list_services', 'list_windows'].includes(tool))
         await client.listTools();
       const result = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: 180000 });
       if (op === 'call-compact') console.log(JSON.stringify(compactResult(result)));

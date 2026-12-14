@@ -10,7 +10,7 @@
         ],
         "cwd": "C:/ruta/vmware-visual-mcp"
       },
-      "windows-control-mcp": {
+      "windows-vm": {
         "type": "remote",
         "url": "{env:GUEST_MCP_URL}",
         "oauth": false,
@@ -19,7 +19,7 @@
           "Authorization": "Bearer {env:GUEST_MCP_TOKEN}"
         }
       },
-      "cisco-pt-mcp": {
+      "cisco-packet-tracer": {
         "type": "local",
         "command": [
           "node",

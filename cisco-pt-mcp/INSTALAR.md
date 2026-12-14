@@ -11,8 +11,8 @@ npm run build
 ## 2. Registrar en OpenCode
 Si abres OpenCode desde `cisco-pt-mcp/`, el `opencode.json` incluido usa
 `dist/server.js`. Para otros proyectos, pon la ruta absoluta a ese archivo o usa
-`node mcp.mjs config opencode cisco-pt-mcp` desde `mcp-portatil/`.
-Comprueba: `opencode mcp list` → debe aparecer `cisco-pt-mcp`.
+`node mcp.mjs config opencode cisco-packet-tracer` desde `mcp-portatil/`.
+Comprueba: `opencode mcp list` → debe aparecer `cisco-packet-tracer`.
 Opcional: copia `AGENTS.md` a tu carpeta de trabajo.
 
 ## 3. Bridge dentro de Packet Tracer (File Script Module)
@@ -30,7 +30,7 @@ Opcional: copia `AGENTS.md` a tu carpeta de trabajo.
 
 ## 4. Prueba
 En OpenCode:
-> Con cisco-pt-mcp: llama a pt_status y pt_docs; crea 1 switch 2960-24TT, 4 PCs y 1 impresora,
+> Con cisco-packet-tracer: llama a pt_status y pt_docs; crea 1 switch 2960-24TT, 4 PCs y 1 impresora,
 > cablea, asigna 192.168.1.0/24 y haz pt_ping entre dos PCs.
 
 ## Si falla

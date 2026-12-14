@@ -1,4 +1,4 @@
-# windows-control-mcp: control interno de Windows
+# Windows: `windows-vm` para el invitado y `windows-sistema` para control local
 
 Este servidor controla Windows, no el hipervisor. No admite invitados Linux: usa PowerShell y las API de escritorio de Windows.
 
@@ -134,7 +134,7 @@ Para rotarlo:
 
 1. Generar uno nuevo: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 2. Escribirlo en `C:\opencode-agent\token.txt` (sin salto de línea).
-3. Actualizar `headers.Authorization` de `windows-control-mcp` en `opencode.json`.
+3. Actualizar `headers.Authorization` de `windows-vm` en `opencode.json`.
 4. Reiniciar la tarea (`deploy.py --status` no basta; usar `deploy.py` o
    `Stop-ScheduledTask` + `Start-ScheduledTask`).
 

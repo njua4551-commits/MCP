@@ -34,9 +34,11 @@ En Linux instala [los controladores de escritorio](../computer-use-linux/README.
 | Pantalla visible | `linux-real`: computer-use-linux | `windows-real`: Windows-MCP, sesión interactiva |
 | Navegador | `playwright` | Chromium aislado sin ventana; árbol bajo pedido con `browser_snapshot` |
 | GitHub | `github` | Las mismas 14 herramientas. Configura `MCP_GITHUB_TOKEN_FILE` o `GITHUB_PERSONAL_ACCESS_TOKEN`; en Windows también se admite `%USERPROFILE%\.config\opencode\github-mcp.token` |
-| Packet Tracer | `cisco-pt-mcp` | Instala Packet Tracer e importa `cisco\MCP-Bridge.pts` en el equipo donde se ejecuta el MCP |
+| Packet Tracer | `cisco-packet-tracer` | Instala Packet Tracer e importa `cisco\MCP-Bridge.pts` en el equipo donde se ejecuta el MCP |
 | Virtualización | `vmware` | Workstation con `vmrun` en el **host** y `VMWARE_VMS_DIR` si las VM están fuera de `Documents\Virtual Machines`. VMware Tools en un invitado no es Workstation |
-| Control de Windows | `windows-control-mcp` por HTTP autenticado | Local por stdio si no se configuró un invitado. Una configuración remota explícita o `~/.mcp-portatil/last_ip.txt` selecciona el servicio HTTP |
+| Control de Windows | `windows-vm` (invitado) / `windows-sistema` (local) | El perfil genera `windows-sistema` solo en Windows sin invitado configurado. En Linux o con ajustes remotos genera `windows-vm`. |
+
+El kit acepta `cisco-pt-mcp` y `windows-control-mcp` como alias. Para actualizar el nombre visible en un perfil existente, renombra las claves de `mcp.servers` en lugar de duplicarlas.
 
 En ambos escritorios privados, OpenCode separa los espacios por sesión. Omite `id` o usa un alias. `workspace_start` requiere `acknowledge_hidden_workspace: true`. En Windows usa `workspace_launch_app` con `command: "notepad.exe"` y `args` separados; en Linux `command: ["programa", "argumento"]`. Usa perfiles propios en aplicaciones de instancia única. En Windows la entrada y el portapapeles del agente son privados; la compatibilidad de controles depende de la aplicación. Prefiere `workspace_list_windows` y `workspace_ui_*`; `workspace_observe` en Windows incluye imagen. `workspace_batch` no captura por defecto. Termina con `workspace_stop`.
 
@@ -51,7 +53,7 @@ Genera el formato **en el equipo donde corre el cliente**. El resultado contiene
 | VS Code / Code - OSS | `node mcp.mjs config vscode` | `MCP: Open User Configuration` o `.vscode/mcp.json` |
 | Codex CLI | `node mcp.mjs config codex` | `~/.codex/config.toml` |
 
-Puedes seleccionar servidores: `node mcp.mjs config codex playwright cisco-pt-mcp`. Para otro cliente stdio, el ejecutable es Node y los argumentos son **tres entradas separadas**: la ruta absoluta a `mcp.mjs`, `serve` y el nombre del servidor.
+Puedes seleccionar servidores: `node mcp.mjs config codex playwright cisco-packet-tracer`. Para otro cliente stdio, el ejecutable es Node y los argumentos son **tres entradas separadas**: la ruta absoluta a `mcp.mjs`, `serve` y el nombre del servidor.
 
 `node mcp.mjs config` imprime la configuración OpenCode de los cuatro servidores originales. `desktop`, `github` y `vmware-visual-mcp` se añaden **por nombre**. La configuración de Codex incluye `env_vars` para heredar por nombre los ajustes del servidor, sin copiar sus valores.
 
@@ -95,9 +97,9 @@ Pon el mismo secreto en el entorno del cliente. En otro agente usa esa URL y cab
 ```sh
 mcp-ia list playwright
 mcp-ia call playwright browser_navigate '{"url":"https://example.com"}'
-mcp-ia call cisco-pt-mcp pt_status
+mcp-ia call cisco-packet-tracer pt_status
 mcp-ia call vmware vm_list
-mcp-ia call windows-control-mcp get_system_info
+mcp-ia call windows-vm get_system_info
 mcp-ia list-names desktop
 ```
 
@@ -107,10 +109,10 @@ mcp-ia list-names desktop
 
 - **`github`**: `node mcp.mjs config opencode github`. Define `MCP_GITHUB_TOKEN_FILE` (ruta absoluta a un archivo privado) o `GITHUB_PERSONAL_ACCESS_TOKEN` en el entorno. El adaptador conecta con `https://api.githubcopilot.com/mcp/` y solicita las 14 herramientas de `remote.mjs`, incluidas las de escritura. Los permisos dependen del token.
 - **`playwright`**: Chromium headless, con un perfil aislado por cliente. Detecta el navegador instalado por Playwright. Opcionales: `PLAYWRIGHT_MCP_EXECUTABLE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_MCP_OUTPUT_DIR`. La salida predeterminada está en `mcp-portatil/playwright`, dentro del directorio temporal del sistema.
-- **`cisco-pt-mcp`**: Packet Tracer y el servidor deben compartir el mismo `localhost`. Lo más rápido: `Extensions → Scripting → Configure PT Script Module → Add` e importa `cisco/MCP-Bridge.pts` (ya trae el módulo, la interfaz y los permisos). Si prefieres montarlo a mano, en `Extensions → Scripting → Edit File Script Module` carga `main.js`, `runcode.js` y `interface/bridge.html` de `cisco/pt-extension/`; guarda y vuelve a abrir el `.pkt`. Después, `Extensions → MCP Bridge`, conecta al puerto `37101`. `pt_status` debe indicar `packetTracerConnected: true`; `listening: true` por sí solo no basta. Si cambias `PT_MCP_PORT` o `PT_MCP_TOKEN`, ajusta también la extensión. `pt_capture` solicita un PNG del lienzo a la API de Packet Tracer; en Windows también puede capturar la ventana.
+- **`cisco-packet-tracer`**: Packet Tracer y el servidor deben compartir el mismo `localhost`. Lo más rápido: `Extensions → Scripting → Configure PT Script Module → Add` e importa `cisco/MCP-Bridge.pts` (ya trae el módulo, la interfaz y los permisos). Si prefieres montarlo a mano, en `Extensions → Scripting → Edit File Script Module` carga `main.js`, `runcode.js` y `interface/bridge.html` de `cisco/pt-extension/`; guarda y vuelve a abrir el `.pkt`. Después, `Extensions → MCP Bridge`, conecta al puerto `37101`. `pt_status` debe indicar `packetTracerConnected: true`; `listening: true` por sí solo no basta. Si cambias `PT_MCP_PORT` o `PT_MCP_TOKEN`, ajusta también la extensión. `pt_capture` solicita un PNG del lienzo a la API de Packet Tracer; en Windows también puede capturar la ventana.
 - **`vmware`**: se ejecuta en el **host** con Python 3 y `vmrun` de Workstation (Windows/Linux) o Fusion (macOS). Busca `vmrun` en el `PATH` y en las rutas del fabricante. `VMWARE_VMS_DIR` selecciona la carpeta de las máquinas. Puedes fijar `MCP_PYTHON`, `VMRUN` y `VMWARE_HOST_TYPE` (`ws`/`fusion`). `vm_run_cmd` actúa en un invitado Windows con VMware Tools y las credenciales `VMWARE_GUEST_USER` y `VMWARE_GUEST_PASS`.
 - **`vmware-visual-mcp`**: requiere un **host Windows** y el repositorio completo. Sigue los dos [comandos de instalación en PowerShell](../README.md#instalación-manual-en-windows-sin-el-kit) de VMware. El lanzador encuentra ese entorno. En otros hosts usa `vmware` + `desktop` para sus propias ventanas, o el MCP visual de un Windows por HTTP.
-- **`windows-control-mcp`**: para un Windows remoto, el servicio debe estar activo en el invitado. El adaptador usa Streamable HTTP con Bearer y lo presenta a la IA por stdio. En el mismo Windows, el modo local usa `server.py --stdio` sin servicio. Para controlar la pantalla visible, la sesión debe estar desbloqueada.
+- **`windows-vm`** conecta al servicio del invitado por HTTP con Bearer. **`windows-sistema`** ejecuta `server.py --stdio` en el propio Windows. Para controlar la pantalla visible, la sesión debe estar desbloqueada. **`windows-virtual`** es un escritorio privado, no una máquina virtual.
 - **`desktop`**: [instala el controlador nativo](#escritorio-nativo) en el sistema que tiene la sesión gráfica.
 
 ### Consultas compactas
@@ -140,6 +142,6 @@ Para la segunda escena, pide a la IA: «Añade un AccessPoint-PT conectado a SW1
 ```sh
 mcp-ia list-names playwright
 mcp-ia call-compact playwright browser_navigate '{"url":"https://example.com"}'
-mcp-ia call-compact cisco-pt-mcp pt_get_network
+mcp-ia call-compact cisco-packet-tracer pt_get_network
 ```
 `list-names` muestra únicamente nombres. `call-compact` guarda el resultado completo en un directorio temporal privado, extrae las imágenes a archivos y devuelve hasta 4000 caracteres de texto en total, rutas y avisos de truncamiento. Los comandos anteriores `list` y `call` siguen intactos. Este modo funciona al invocar desde terminal, no modifica respuestas del protocolo MCP directo. Protege y elimina manualmente los resultados temporales cuando termines; pueden contener información sensible. Para Playwright usa cliente persistente para mantener sesión. Selecciona únicamente servidores necesarios al generar configuración. En VMware, las capturas ya no se sobrescriben y las salidas extensas de vm_run_cmd se conservan localmente.

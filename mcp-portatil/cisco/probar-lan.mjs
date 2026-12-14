@@ -13,7 +13,7 @@ async function call(name, args = {}) {
 
 try {
   await client.connect(new StdioClientTransport({
-    command: process.execPath, args: [fileURLToPath(new URL('../mcp.mjs', import.meta.url)), 'serve', 'cisco-pt-mcp'],
+    command: process.execPath, args: [fileURLToPath(new URL('../mcp.mjs', import.meta.url)), 'serve', 'cisco-packet-tracer'],
     env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('PT_MCP_')))
   }));
   if (!(await call('pt_status')).packetTracerConnected) throw new Error('Abre el .pkt con MCP Bridge y pulsa Conectar.');

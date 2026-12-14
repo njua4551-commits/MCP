@@ -27,8 +27,8 @@ generada con rutas absolutas. [Claude, Codex, Cursor, VS Code y otros clientes](
 |---|---|---|---|
 | `github` | stdio → HTTP oficial | Node | [Adaptador con campos seleccionables](mcp-portatil/README.md#consultas-compactas) para archivos, commits, pull requests y Actions. |
 | `vmware` / `vmware-visual-mcp` | local (stdio) | Python | `vmware` gestiona Workstation en Windows/Linux y Fusion en Mac. La versión visual controla la ventana de Workstation en un host Windows. |
-| `windows-control-mcp` | stdio en el kit, HTTP en la VM | Python | Corre dentro de Windows: PowerShell, archivos, portapapeles, capturas y control del escritorio del invitado. |
-| `cisco-pt-mcp` | local (stdio) | TypeScript/Node | Controla Packet Tracer vía su API de scripting y un puente HTTP: crear topologías, configurar PCs/IOS, ping, capturas. |
+| `windows-vm` / `windows-sistema` | HTTP en la VM / stdio local | Python | PowerShell, archivos, servicios, portapapeles y capturas en el invitado (`windows-vm`) o en el propio Windows (`windows-sistema`). |
+| `cisco-packet-tracer` | local (stdio) | TypeScript/Node | Controla Packet Tracer vía su API de scripting y un puente HTTP: crear topologías, configurar PCs/IOS, ping, capturas. |
 | `playwright` | local (stdio) | Node (npm) | El kit abre Chromium con un perfil aislado. La configuración manual conecta Chrome por CDP. Ambos usan el paquete oficial `@playwright/mcp`. |
 | `desktop` | local (stdio) | Nativo de cada sistema | Selecciona `computer-use-linux`, Windows-MCP o Peekaboo y controla la sesión gráfica del equipo donde se inicia. Las herramientas y los efectos visuales dependen del controlador. |
 
@@ -52,7 +52,7 @@ opencode.json.example     Configuración de los 4 MCP para Windows
 
 - Windows 10/11
 - Python 3.11+ (los MCP Python usan `mcp`, `pyautogui`, `psutil`, `pillow`, `pytesseract`)
-- Node.js 20+ (para `cisco-pt-mcp` y `playwright-mcp`)
+- Node.js 20+ (para `cisco-packet-tracer` y `playwright-mcp`)
 - Según el MCP que elijas: VMware Workstation, Cisco Packet Tracer o Google Chrome.
 
 ## Instalación manual en Windows (sin el kit)
@@ -80,7 +80,7 @@ El [servicio de control de Windows](windows-control-mcp/README.md) se ejecuta de
 
 En [opencode.json.example](opencode.json.example) están las cuatro entradas para
 `mcp.servers` de OpenCode V2. Copia solo las que uses a tu configuración y ajusta
-las rutas. Para `windows-control-mcp`, define `GUEST_MCP_URL` (la URL del invitado,
+las rutas. Para `windows-vm`, define `GUEST_MCP_URL` (la URL del invitado,
 incluida la ruta `/mcp`) y `GUEST_MCP_TOKEN` en el entorno de OpenCode.
 
 ## Escritorio Linux (opcional)
@@ -124,8 +124,8 @@ y actívala desde `/mcps`.
 
 ## Seguridad
 
-- `windows-control-mcp` usa un **bearer token**. Guarda `token.txt` fuera del repositorio.
-- `cisco-pt-mcp` abre un puente HTTP local en `PT_MCP_PORT` (por defecto 37101):
+- `windows-vm` usa un **bearer token**. Guarda `token.txt` fuera del repositorio.
+- `cisco-packet-tracer` abre un puente HTTP local en `PT_MCP_PORT` (por defecto 37101):
   no lo expongas fuera de `localhost`.
 - Las carpetas `evidence/`, `logs/` y las capturas pueden contener datos de tu
   red; están excluidas del repo.

@@ -21,9 +21,9 @@
         "command": ["node", "mcp-portatil/mcp.mjs", "serve", "desktop"],
         "disabled": true
       },
-      "cisco-pt-mcp": {
+      "cisco-packet-tracer": {
         "type": "local",
-        "command": ["node", "mcp-portatil/mcp.mjs", "serve", "cisco-pt-mcp"],
+        "command": ["node", "mcp-portatil/mcp.mjs", "serve", "cisco-packet-tracer"],
         "environment": { "PT_MCP_NETWORK_VIEW": "topology" },
         "disabled": true
       },
@@ -43,9 +43,9 @@
         "command": ["node", "mcp-portatil/mcp.mjs", "serve", "playwright"],
         "disabled": true
       },
-      "windows-control-mcp": {
+      "windows-vm": {
         "type": "local",
-        "command": ["node", "mcp-portatil/mcp.mjs", "serve", "windows-control-mcp"],
+        "command": ["node", "mcp-portatil/mcp.mjs", "serve", "windows-vm"],
         "timeout": { "execution": 300000 },
         "disabled": true
       }

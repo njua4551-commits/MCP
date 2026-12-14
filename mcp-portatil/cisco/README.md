@@ -10,10 +10,10 @@ Instala Node.js 22 o superior y Cisco Packet Tracer desde el sitio oficial de Ci
 git clone https://github.com/njua4551-commits/MCP.git
 cd MCP/mcp-portatil
 npm ci
-node mcp.mjs config json cisco-pt-mcp
+node mcp.mjs config json cisco-packet-tracer
 ```
 
-Importa la entrada generada en la configuración MCP de tu cliente y activa `cisco-pt-mcp`. Para VS Code, Codex u OpenCode sustituye `json` por `vscode`, `codex` u `opencode`; consulta los [destinos de configuración](../README.md#conectar-un-cliente). Chromium no hace falta para Cisco.
+Importa la entrada generada en la configuración MCP de tu cliente y activa `cisco-packet-tracer`. Para VS Code, Codex u OpenCode sustituye `json` por `vscode`, `codex` u `opencode`; consulta los [destinos de configuración](../README.md#conectar-un-cliente). Chromium no hace falta para Cisco.
 
 ### 2. Conectar Packet Tracer
 

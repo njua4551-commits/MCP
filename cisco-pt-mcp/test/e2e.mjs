@@ -74,7 +74,7 @@ async function pollLoop() {
 }
 
 const launch = portable
-  ? { command: process.execPath, args: ["../mcp-portatil/mcp.mjs", "serve", "cisco-pt-mcp"] }
+  ? { command: process.execPath, args: ["../mcp-portatil/mcp.mjs", "serve", "cisco-packet-tracer"] }
   : { command: "npx", args: ["tsx", "src/server.ts"] };
 const transport = new StdioClientTransport({ ...launch, env: { ...process.env, PT_MCP_PORT: String(PORT),
   PT_MCP_NETWORK_VIEW: portable ? "topology" : "full" }, stderr: "pipe" });

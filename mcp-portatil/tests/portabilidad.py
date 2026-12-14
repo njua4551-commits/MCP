@@ -22,7 +22,8 @@ from urllib.request import Request, urlopen
 
 KIT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
-DEFAULTS = {"playwright", "cisco-pt-mcp", "vmware", "windows-control-mcp"}
+WINDOWS = "windows-sistema" if sys.platform == "win32" else "windows-vm"
+DEFAULTS = {"playwright", "cisco-packet-tracer", "vmware", WINDOWS}
 
 
 def cli(*args, env=None, script=KIT / "mcp.mjs", check=True):
@@ -85,7 +86,7 @@ class Portabilidad(unittest.TestCase):
             suite = json.loads(cfg("opencode", "all"))["mcp"]["servers"]
             self.assertEqual(set(suite), DEFAULTS | {"github"} | desktops)
             self.assertTrue(all(s["disabled"] and s["codemode"] for s in suite.values()))
-            ids = ["desktop", "vmware-visual-mcp", "windows-control-mcp", "github"]
+            ids = ["desktop", "vmware-visual-mcp", "windows-vm", "github"]
             opencode = json.loads(cfg("opencode", *ids))["mcp"]["servers"]
             generic = json.loads(cfg("json", *ids))["mcpServers"]
             vscode = json.loads(cfg("vscode", *ids))["servers"]
@@ -97,9 +98,10 @@ class Portabilidad(unittest.TestCase):
                 self.assertEqual(opencode[id]["command"][1:], expected)
                 for settings in [generic, vscode, codex]:
                     self.assertEqual([settings[id]["command"], *settings[id]["args"]], [node, *expected])
-            self.assertIn("MCP_GUEST_TOKEN_FILE", codex["windows-control-mcp"]["env_vars"])
+            self.assertIn("MCP_GUEST_TOKEN_FILE", codex["windows-vm"]["env_vars"])
             self.assertIn("MCP_GITHUB_TOKEN_FILE", codex["github"]["env_vars"])
-            self.assertEqual(set(json.loads(cfg("json", "guest-vmware-mcp"))["mcpServers"]), {"windows-control-mcp"})
+            aliases = cfg("json", "guest-vmware-mcp", "windows-control-mcp", "cisco-pt-mcp", "cisco-packet-tracer")
+            self.assertEqual(set(json.loads(aliases)["mcpServers"]), {WINDOWS, "cisco-packet-tracer"})
 
     def test_catalogo_vmware_y_versiones_mcp(self):
         for version in ["2024-11-05", "2025-11-25"]:
@@ -137,7 +139,7 @@ class Portabilidad(unittest.TestCase):
         subprocess.run([NODE, KIT / "tests/remote.mjs"], check=True, timeout=15)
 
     def test_estado_del_puente_cisco_sin_packet_tracer(self):
-        result = cli("call", "cisco-pt-mcp", "pt_status", env={"PT_MCP_PORT": "0"})
+        result = cli("call", "cisco-packet-tracer", "pt_status", env={"PT_MCP_PORT": "0"})
         status = json.loads(json.loads(result.stdout)["content"][0]["text"])
         self.assertTrue(status["listening"])
         self.assertFalse(status["packetTracerConnected"])
@@ -148,10 +150,10 @@ class Portabilidad(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             env = {"MCP_GUEST_URL": f"http://127.0.0.1:{server.server_port}/mcp", "MCP_GUEST_TOKEN": server.token}
-            result = cli("call", "windows-control-mcp", "echo", '{"text":"prueba"}', env=env)
+            result = cli("call", "windows-vm", "echo", '{"text":"prueba"}', env=env)
             self.assertEqual(json.loads(result.stdout)["content"][0]["text"], "prueba")
             for options in [{"path": "demo"}, {"path": "demo", "compact": False}]:
-                response = cli("call", "windows-control-mcp", "list_dir", json.dumps(options), env=env)
+                response = cli("call", "windows-vm", "list_dir", json.dumps(options), env=env)
                 data = json.loads(response.stdout)
                 text = data["content"][0]["text"]
                 self.assertEqual(data["structuredContent"]["result"], text)
@@ -162,7 +164,7 @@ class Portabilidad(unittest.TestCase):
                    "MCP_GUEST_URL": "", "MCP_GUEST_TOKEN": "", "MCP_GUEST_TOKEN_FILE": "", "MCP_GUEST_DIR": ""}
             self.assertIn("anterior", cli("call", "windows-control-mcp", "echo", '{"text":"anterior"}', env=env).stdout)
             env["MCP_GUEST_URL"] = env["GUEST_MCP_URL"]
-            rejected = cli("serve", "windows-control-mcp", env=env, check=False)
+            rejected = cli("serve", "windows-vm", env=env, check=False)
             self.assertNotEqual(rejected.returncode, 0, "No reutilizar el token de otro perfil")
         finally:
             server.shutdown()
@@ -204,7 +206,7 @@ class Portabilidad(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="control stdio ") as local:
             env = {"WINDOWS_CONTROL_HOME": local, "MCP_WINDOWS_PYTHON": sys.executable,
                    "USERPROFILE": local, "MCP_GUEST_URL": "", "GUEST_MCP_URL": ""}
-            reply = json.loads(cli("call", "windows-control-mcp", "get_system_info", '{"quick":true}', env=env).stdout)
+            reply = json.loads(cli("call", "windows-sistema", "get_system_info", '{"quick":true}', env=env).stdout)
             self.assertIn("session_id", json.loads(reply["content"][0]["text"]))
             self.assertFalse((Path(local) / "token.txt").exists())
         with tempfile.TemporaryDirectory(prefix="invitado MCP ") as directory, socket.socket() as sock:
@@ -229,13 +231,13 @@ class Portabilidad(unittest.TestCase):
                 else:
                     self.fail("No arrancó el servicio en Windows")
                 guest = {"MCP_GUEST_URL": base + "/mcp", "MCP_GUEST_TOKEN": token}
-                names = cli("list-names", "windows-control-mcp", env=guest)
+                names = cli("list-names", "windows-vm", env=guest)
                 self.assertIn("get_system_info", json.loads(names.stdout))
                 for index in range(61):
                     (Path(directory) / f"test-{index:02d}.txt").touch()
                 def files(**options):
                     args = {"path": directory, "name_filter": "TEST-", **options}
-                    output = cli("call", "windows-control-mcp", "list_dir", json.dumps(args), env=guest)
+                    output = cli("call", "windows-vm", "list_dir", json.dumps(args), env=guest)
                     return json.loads(json.loads(output.stdout)["content"][0]["text"])
                 page = files()
                 self.assertEqual((page["total"], len(page["items"]), page["next_offset"]), (61, 60, 60))

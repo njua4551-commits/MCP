@@ -223,7 +223,7 @@ def _run_process(args, timeout: int, cwd: str | None = None, max_chars: int = 40
 
 
 mcp = FastMCP(
-    "windows-control-mcp",
+    "windows-sistema" if STDIO else "windows-vm",
     instructions=(
         "Control de la sesión de Windows donde se ejecuta este servidor. Coordenadas de ratón en "
         "píxeles absolutos del escritorio del guest; usa screenshot para verlas."
@@ -702,7 +702,7 @@ def main() -> None:
         return
     token = _token()
     app = AuthAndHealth(mcp.streamable_http_app(), token)
-    print(f"[{datetime.now().isoformat(timespec='seconds')}] windows-control-mcp MCP en {HOST}:{PORT} pid={os.getpid()} session={_session_id()}")
+    print(f"[{datetime.now().isoformat(timespec='seconds')}] windows-vm MCP en {HOST}:{PORT} pid={os.getpid()} session={_session_id()}")
     uvicorn.run(app, host=HOST, port=PORT, log_config=None, access_log=False)
 
 

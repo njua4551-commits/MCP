@@ -17,7 +17,7 @@ import { captureWindow } from "./capture.js";
 import * as snip from "./snippets.js";
 const bridge = new PtBridge();
 await bridge.start();
-const server = new McpServer({ name: "pt-mcp", version: "1.0.0" });
+const server = new McpServer({ name: "cisco-packet-tracer", version: "1.0.0" });
 const text = (v, isError = false) => ({
     content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }],
     isError,
