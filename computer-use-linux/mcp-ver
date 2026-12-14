@@ -20,14 +20,21 @@ def target():
         return folder, (folder / "display").read_text()
     if len(sys.argv) != 2 or not re.fullmatch(r"[a-zA-Z0-9_-]+", sys.argv[1]):
         sys.exit("Uso: mcp-ver [nombre-del-espacio]")
-    folder = runtime / "agent-workspace-linux" / sys.argv[1]
-    try:
-        state = json.loads((folder / "workspace.json").read_text())
-    except (OSError, ValueError):
-        sys.exit("No se encontró el espacio virtual.")
-    if not state.get("ready") or state.get("stopped_at_unix") is not None:
+    base = runtime / "agent-workspace-linux"
+    name = sys.argv[1]
+    active = []
+    for folder in [base / name, *base.glob(f"lv-{'?' * 16}-{name}")]:
+        try:
+            state = json.loads((folder / "workspace.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if state.get("ready") and state.get("stopped_at_unix") is None:
+            active.append((folder, state["display"]))
+    if not active:
         sys.exit("El espacio virtual no está activo.")
-    return folder, state["display"]
+    if len(active) > 1:
+        sys.exit("Usa mcp-ver con el ID completo: " + ", ".join(f.name for f, _ in active))
+    return active[0]
 
 
 def main():

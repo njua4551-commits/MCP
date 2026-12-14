@@ -1,26 +1,25 @@
 #!/usr/bin/python3
 """Adaptador stdio compacto de agent-workspace-linux para OpenCode."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import secrets
 import subprocess
 import sys
-from threading import Thread
+from threading import Lock, Thread
 
 from x11 import prepare
 
 
-GUIDE = """Private Linux desktops: reuse the requested id or workspace_start once
-(id, purpose, acknowledge_hidden_workspace=true). Open installed apps with workspace_launch_app
-(command array, wait_window=true, separate profile for single-instance apps).
-Prefer list_windows, ui_find/read/invoke and ui_set_value for editable fields.
-Use paste_window for Unicode or long text (64 KiB; Ctrl+Shift+V in terminals);
-check the result before retrying. Batch known steps. No routine screenshots.
-If accessibility is insufficient, use workspace_screenshot_window and read
-screenshot.path; click_window uses window-relative pixels. Capture the full
-virtual desktop only when window scope is insufficient.
-Stop only your own finished workspace. Preview: mcp-ver ID. For an explicit
-request to use the real desktop or a Hyprland workspace, use linux-real."""
+GUIDE = """Session-private desktop. Omit id throughout unless naming one.
+workspace_start once (purpose, acknowledge_hidden_workspace=true); stop when done.
+launch_app: command array, wait_window=true; separate single-instance profiles.
+Prefer ui_find/read/invoke/set_value, batch, paste_window (64 KiB; Ctrl+Shift+V
+in terminals). Verify before retrying. Only if needed: screenshot_window,
+read screenshot.path, click_window relative to window. Preview: mcp-ver ID.
+Use linux-real only for explicit host/Hyprland requests."""
 
 TOOLS = set("""
 start status stop list doctor launch_app list_apps wait_app kill_app read_app_log
@@ -41,9 +40,11 @@ def catalog(tools):
         tool.pop("outputSchema", None)
         props = tool["inputSchema"].get("properties", {})
         if name == "start":
-            tool["description"] = "Start a private X11 desktop. Use a unique id, purpose and acknowledge_hidden_workspace=true."
+            tool["description"] = "Start this session's X11 desktop. Optional id is a local alias."
             for key in ("open_viewer", "viewer_always_on_top", "session", "portal"):
                 props.pop(key, None)
+        elif name == "list":
+            tool["description"] = "List only this session's desktops."
         elif name == "batch":
             tool["description"] = "Run ordered steps. Use paste for text. No final image unless requested."
             props["screenshot"] = {"type": "boolean", "default": False}
@@ -57,9 +58,43 @@ def needs_paste(text):
                                       or not text.isprintable() or text.startswith("-"))
 
 
-def adapt_call(params):
+# Un mismo servidor stdio puede atender varias sesiones. La clave viene de
+# OpenCode, no de los argumentos del modelo. Sobrevive a una reconexión.
+connection_scope = "lv-" + secrets.token_hex(8)
+
+
+def session_scope(params):
+    session = (params.get("_meta") or {}).get("ai.opencode/sessionID")
+    if not isinstance(session, str) or not session:
+        return connection_scope
+    return "lv-" + hashlib.blake2s(session.encode(), digest_size=8).hexdigest()
+
+
+def owns(scope, workspace):
+    return workspace == scope or workspace.startswith(scope + "-")
+
+
+def scoped_id(scope, alias):
+    if alias is None:
+        return scope
+    if not isinstance(alias, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", alias):
+        raise ValueError("Invalid workspace id")
+    if owns(scope, alias):
+        return alias
+    if re.match(r"lv-[0-9a-f]{16}(?:-|$)", alias):
+        raise ValueError("Workspace belongs to another session")
+    return scope + "-" + alias
+
+
+def adapt_call(params, scope):
     name = params["name"]
+    if not name.startswith("workspace_") or name.removeprefix("workspace_") not in TOOLS:
+        raise ValueError("Unknown workspace tool")
     args = params.setdefault("arguments", {})
+    if not isinstance(args, dict):
+        raise ValueError("Expected workspace arguments")
+    if name not in ("workspace_list", "workspace_doctor"):
+        args["id"] = scoped_id(scope, args.get("id"))
     if name == "workspace_start":
         args["open_viewer"] = False
         args["session"] = {"backend": "x11"}
@@ -78,7 +113,7 @@ def fields(obj, keys):
     return {k: obj[k] for k in keys.split() if k in obj}
 
 
-def compact(data, name):
+def compact(data, name, scope):
     if data.get("ok") is False:
         return data
     status = data.pop("status", None)
@@ -93,8 +128,9 @@ def compact(data, name):
         data.pop("message", None)
     if "apps" in data:
         data["apps"] = [fields(app, "id name pid running exit_status") for app in data["apps"]]
-    if "workspaces" in data:
-        data["workspaces"] = [fields(ws, "id running purpose display") for ws in data["workspaces"]]
+    if name == "workspace_list":
+        return {"workspaces": [fields(ws, "id running purpose display")
+                               for ws in data.get("workspaces", []) if owns(scope, ws["id"])]}
     if name == "workspace_ui_set_value":
         element = data.get("result", {}).get("element", {})
         if "text" in element:
@@ -105,24 +141,32 @@ def compact(data, name):
     return data
 
 
+output_lock = Lock()
+
+
+def send(message):
+    with output_lock:
+        print(json.dumps(message, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
 def forward(child):
     for raw in child.stdout:
         message = json.loads(raw)
         result = message.get("result")
+        call = pending.pop(message.get("id"), None) if "method" not in message else None
         if isinstance(result, dict):
             if "serverInfo" in result:
                 result["instructions"] = GUIDE
             elif "tools" in result:
                 result["tools"] = list(catalog(result["tools"]))
-            elif result.get("structuredContent") is not None and not result.get("isError"):
-                data = compact(result["structuredContent"], pending.get(message.get("id")))
+            elif call and result.get("structuredContent") is not None and not result.get("isError"):
+                data = compact(result["structuredContent"], *call)
+                result["structuredContent"] = data
                 result["isError"] = data.get("ok") is False
                 result["content"] = [{"type": "text", "text": json.dumps(data, ensure_ascii=False,
                                       separators=(",", ":"))}] + [
                     c for c in result.get("content", []) if c["type"] != "text"]
-        if "method" not in message:
-            pending.pop(message.get("id"), None)
-        print(json.dumps(message, ensure_ascii=False, separators=(",", ":")), flush=True)
+        send(message)
 
 
 pending = {}
@@ -144,8 +188,14 @@ def main():
                 message = json.loads(raw)
                 if message.get("method") == "tools/call":
                     params = message["params"]
-                    pending[message["id"]] = params["name"]
-                    adapt_call(params)
+                    name, scope = params["name"], session_scope(params)
+                    try:
+                        adapt_call(params, scope)
+                    except ValueError as exc:
+                        send({"jsonrpc": "2.0", "id": message["id"],
+                              "error": {"code": -32602, "message": str(exc)}})
+                        continue
+                    pending[message["id"]] = (name, scope)
                 print(json.dumps(message, ensure_ascii=False), file=child.stdin, flush=True)
         finally:
             child.stdin.close()

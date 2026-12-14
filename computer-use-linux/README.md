@@ -31,17 +31,30 @@ Pycairo y python-xlib. Desde esta carpeta, crea el acceso con
 
 - `mcp-ver`: muestra el Firefox de Playwright mientras está abierto.
 - `mcp-ver trabajo`: muestra el escritorio virtual llamado `trabajo`.
+  Si hay varios activos con ese nombre, usa `mcp-ver` con el `status.id`
+  completo que devolvió `workspace_start`.
 
 Repite el comando para ocultar la vista. Es una miniatura local sin teclado
 ni ratón: los clics pasan a la ventana de abajo. No se envían imágenes al modelo.
 
 ## Uso del MCP
 
-Consulta `workspace_list` antes de crear otro espacio. En `workspace_start` pasa
-`id`, `purpose` y `acknowledge_hidden_workspace: true`. El adaptador fuerza X11
-y desactiva el visor automático. Reutiliza el mismo `id` en `workspace_launch_app`
-con `command` como lista y `wait_window: true`. Al terminar usa `workspace_stop`
-solo para espacios propios que ya no necesites.
+En `workspace_start` pasa `purpose` y `acknowledge_hidden_workspace: true`.
+Omite `id` en todas las llamadas para usar el escritorio de la sesión. Para
+trabajar con varios, indica un alias corto y repítelo en las llamadas a ese
+espacio. `workspace_launch_app` recibe `command` como lista y `wait_window: true`.
+Usa `workspace_stop` al terminar. El visor X11 es opcional.
+
+El adaptador deriva el ID desde `_meta["ai.opencode/sessionID"]`, sin una consulta
+previa ni registros de reservas. Dos sesiones pueden usar el mismo alias aunque
+compartan servidor MCP. `workspace_list` solo devuelve los espacios de la sesión
+y las operaciones rechazan IDs completos ajenos. Reconectar la misma sesión de
+OpenCode conserva los nombres. En clientes sin esos metadatos el alcance es la
+conexión stdio. Los archivos y perfiles de aplicaciones siguen siendo del usuario.
+
+Si actualizas con sesiones en curso, termina sus espacios antiguos antes de
+reconectar el MCP en esa ubicación. Para probar el aislamiento en Linux con las
+dependencias instaladas, ejecuta `python3 test_isolation.py` desde esta carpeta.
 
 Prefiere `workspace_ui_find`, `workspace_ui_read` y `workspace_ui_set_value`.
 Si no exponen un control, usa `workspace_screenshot_window`, abre el PNG de

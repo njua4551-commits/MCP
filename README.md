@@ -85,7 +85,8 @@ incluida la ruta `/mcp`) y `GUEST_MCP_TOKEN` en el entorno de OpenCode.
 
 Para trabajar sin mover el cursor ni cambiar la ventana activa, usa los
 [escritorios privados y Firefox en segundo plano](computer-use-linux/README.md).
-Puedes abrir aplicaciones instaladas y verlas bajo demanda con `mcp-ver`.
+`linux-virtual` asigna un escritorio por sesión de OpenCode aunque coincidan
+los nombres. Puedes abrir aplicaciones instaladas y verlas con `mcp-ver`.
 
 ### Control de la sesión real
 
