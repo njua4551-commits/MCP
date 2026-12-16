@@ -36,6 +36,8 @@ Pycairo y python-xlib. Desde esta carpeta, crea el acceso con
 
 Repite el comando para ocultar la vista. Es una miniatura local sin teclado
 ni ratón: los clics pasan a la ventana de abajo. No se envían imágenes al modelo.
+Con XDamage el visor agrupa los cambios y evita recapturar una imagen estática.
+Si no está disponible, mantiene el refresco periódico de 250 ms.
 
 ## Uso del MCP
 
@@ -44,6 +46,13 @@ Omite `id` en todas las llamadas para usar el escritorio de la sesión. Para
 trabajar con varios, indica un alias corto y repítelo en las llamadas a ese
 espacio. `workspace_launch_app` recibe `command` como lista y `wait_window: true`.
 Usa `workspace_stop` al terminar. El visor X11 es opcional.
+
+En Linux, los escritorios nuevos se apagan tras 10 minutos **vacíos** mediante
+el temporizador de `agent-workspace-linux` 0.8.0. Pausar una sesión no cierra
+ventanas, aplicaciones ni trabajos en segundo plano. Para ajustar el plazo
+define `AGENT_WORKSPACE_EMPTY_TIMEOUT_SECONDS` en el entorno del MCP (`1800`
+restaura el valor original; `0` desactiva el apagado automático). Prueba local
+con X11 y python-xlib: `python3 test_idle.py`.
 
 El adaptador deriva el ID desde `_meta["ai.opencode/sessionID"]`, sin una consulta
 previa ni registros de reservas. Dos sesiones pueden usar el mismo alias aunque

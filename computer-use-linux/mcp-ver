@@ -37,6 +37,35 @@ def target():
     return active[0]
 
 
+def watch_changes(connection, root):
+    """Agrupa los repintados del escritorio hasta el siguiente fotograma."""
+    from Xlib import error
+
+    if not connection.has_extension("DAMAGE"):
+        return None
+    try:
+        from Xlib.ext import damage
+        connection.damage_query_version()
+        watch = root.damage_create(damage.DamageReportNonEmpty)
+        connection.sync()
+    except (ImportError, AttributeError, error.XError):
+        return None
+
+    def changed():
+        dirty = False
+        while connection.pending_events():
+            event = connection.next_event()
+            if getattr(event, "damage", None) == watch:
+                dirty = True
+        if dirty:
+            connection.damage_subtract(watch)
+            connection.flush()
+        return dirty
+
+    # Sin la notificación inicial no podemos fiarnos del servidor.
+    return changed if changed() else None
+
+
 def main():
     folder, display_name = target()
     lock = (folder / "vista.lock").open("w")
@@ -64,7 +93,9 @@ def main():
 
     if not Layer.is_supported():
         sys.exit("El compositor no admite vistas sin foco (layer-shell).")
-    screen = display.Display(display_name).screen()
+    connection = display.Display(display_name)
+    screen = connection.screen()
+    changed = watch_changes(connection, screen.root)
     w, h = screen.width_in_pixels, screen.height_in_pixels
     width = 480
     view = Gtk.Window()
@@ -96,7 +127,12 @@ def main():
         if not toggle.exists():
             loop.quit()
             return False
-        canvas.queue_draw()
+        try:
+            if changed is None or changed():
+                canvas.queue_draw()
+        except (error.ConnectionClosedError, OSError):
+            loop.quit()
+            return False
         return True
 
     canvas.set_draw_func(draw)

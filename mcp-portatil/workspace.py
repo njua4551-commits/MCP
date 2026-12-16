@@ -216,6 +216,10 @@ def backend():
         from x11 import prepare
         prepare()
     binary = Path.home() / ".local/bin/agent-workspace-linux"
+    # El daemon comprueba ventanas, procesos adoptados y terminales incluso
+    # tras desconectar el MCP. No deducir que un escritorio está vacío por
+    # falta de llamadas: puede tener trabajos en segundo plano.
+    os.environ.setdefault("AGENT_WORKSPACE_EMPTY_TIMEOUT_SECONDS", "600")
     # El servidor no necesita el display físico ni el bus de la sesión anfitriona.
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY",
                 "DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE"):
