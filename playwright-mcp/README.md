@@ -52,6 +52,21 @@ instantáneas automáticas, y limita la consola a errores. `browser_snapshot`
 y `browser_take_screenshot` siguen disponibles bajo demanda. `mcp-ver`
 alterna la vista previa local sin tomar el foco.
 
+**Reposo en el lanzador local.** Tras 10 minutos sin llamadas en curso, se
+solicita una recolección de memoria en las páginas HTTP(S), sin recargarlas.
+Solo se cierra Firefox si sigue en su única ventana inicial `about:blank`
+y desde el inicio solo se han listado pestañas o consultado instantáneas.
+La siguiente llamada lo abre con el mismo perfil. El temporizador se ejecuta
+una vez por pausa, sin sondeo. No sustituye la limpieza de las pestañas de
+cada tarea ni garantiza recuperar toda la RAM de una página abierta.
+
+`PLAYWRIGHT_FIREFOX_IDLE_MS` ajusta el intervalo en milisegundos (`0` desactiva
+la limpieza). Se omite con argumentos adicionales, en Dot o con opciones
+`PLAYWRIGHT_MCP_*` explícitas salvo `PLAYWRIGHT_MCP_CLI`. El ajuste en memoria
+está pensado para `@playwright/mcp` 0.0.83. Tras actualizar, prueba desde la raíz
+`node --test playwright-mcp/test-idle.mjs` en Linux con las dependencias del
+lanzador; la prueba utiliza un perfil y una pantalla temporales.
+
 ### Usar Firefox del sistema en Linux
 
 En `mcp.servers.playwright.command`, conserva Node y `@playwright/mcp/cli.js`.
