@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { spawn } from "node:child_process";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+
+const ROOT = resolve(process.env.VIDEO_EDITOR_ROOT || join(homedir(), ".local/share/opencode/video-workspace"));
+const FFMPEG = process.env.VIDEO_EDITOR_FFMPEG || "ffmpeg";
+const FFPROBE = process.env.VIDEO_EDITOR_FFPROBE || "ffprobe";
+const WHISPER = process.env.VIDEO_EDITOR_WHISPER || join(homedir(), ".local/lib/opencode-av/whisper-cli");
+const MODEL = process.env.VIDEO_EDITOR_WHISPER_MODEL || join(homedir(), ".local/lib/opencode-av/ggml-base.bin");
+mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+
+const text = (value, isError = false) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], isError });
+function safePath(input, mustExist = false) {
+  if (!isAbsolute(input)) throw new Error("La ruta debe ser absoluta.");
+  const path = resolve(input);
+  if (path !== ROOT && !path.startsWith(ROOT + sep)) throw new Error(`Ruta fuera de VIDEO_EDITOR_ROOT: ${ROOT}`);
+  if (mustExist && !existsSync(path)) throw new Error("No existe el archivo indicado.");
+  if (mustExist && !statSync(path).isFile()) throw new Error("La ruta no es un archivo.");
+  return path;
+}
+function outputPath(input, extension) {
+  const path = safePath(input);
+  if (extname(path).toLowerCase() !== extension) throw new Error(`La salida debe usar extensión ${extension}.`);
+  if (existsSync(path)) throw new Error("La salida ya existe; no se sobrescriben originales ni resultados.");
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  return path;
+}
+function run(command, args, timeout = 120000) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, LANG: "C", LC_ALL: "C" } });
+    let stdout = "", stderr = "", done = false;
+    const finish = (result) => { if (!done) { done = true; clearTimeout(timer); resolvePromise(result); } };
+    child.stdout.on("data", d => { stdout += d; if (stdout.length > 20000) stdout = stdout.slice(-20000); });
+    child.stderr.on("data", d => { stderr += d; if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+    child.on("error", e => finish({ ok: false, code: null, stdout, stderr: e.message }));
+    child.on("close", code => finish({ ok: code === 0, code, stdout, stderr }));
+    const timer = setTimeout(() => { child.kill("SIGTERM"); finish({ ok: false, code: null, stdout, stderr: "Tiempo agotado." }); }, timeout);
+  });
+}
+function result(r, output) { return r.ok ? text({ ok: true, ...output, stderr: r.stderr.slice(-2000) }) : text({ ok: false, code: r.code, error: r.stderr.slice(-4000) || r.stdout.slice(-2000) }, true); }
+const server = new McpServer({ name: "video-editor-mcp", version: "0.1.0" });
+
+server.registerTool("video_workspace", {
+  description: "Describe la raíz autorizada y las dependencias disponibles.",
+  annotations: { readOnlyHint: true },
+}, async () => text({ root: ROOT, ffmpeg: FFMPEG, ffprobe: FFPROBE, whisper: WHISPER, whisper_model: MODEL, whisper_available: existsSync(WHISPER) && existsSync(MODEL) }));
+
+server.registerTool("video_probe", {
+  description: "Lee metadatos de un vídeo/audio dentro de la raíz autorizada.",
+  inputSchema: { input: z.string().min(1) },
+  annotations: { readOnlyHint: true },
+}, async ({ input }) => {
+  const file = safePath(input, true);
+  const r = await run(FFPROBE, ["-v", "error", "-show_format", "-show_streams", "-of", "json", file]);
+  return result(r, { input: file, metadata: r.ok ? JSON.parse(r.stdout) : undefined });
+});
+
+server.registerTool("video_cut", {
+  description: "Corta un segmento sin recodificar cuando es posible; crea una salida nueva y nunca sobrescribe.",
+  inputSchema: { input: z.string(), output: z.string(), start: z.number().min(0), duration: z.number().positive(), reencode: z.boolean().default(false) },
+}, async ({ input, output, start, duration, reencode }) => {
+  const src = safePath(input, true), dst = outputPath(output, extname(output).toLowerCase() || ".mp4");
+  const args = ["-hide_banner", "-y", "-ss", String(start), "-i", src, "-t", String(duration), ...(reencode ? ["-c:v", "libx264", "-c:a", "aac"] : ["-c", "copy"]), dst];
+  return result(await run(FFMPEG, args), { input: src, output: dst, start, duration, reencode });
+});
+
+server.registerTool("video_render", {
+  description: "Renderiza una edición reproducible con filtros permitidos: escala y fps.",
+  inputSchema: { input: z.string(), output: z.string(), width: z.number().int().min(160).max(7680).optional(), height: z.number().int().min(90).max(4320).optional(), fps: z.number().min(1).max(120).optional(), crf: z.number().int().min(0).max(51).default(20) },
+}, async ({ input, output, width, height, fps, crf }) => {
+  const src = safePath(input, true), dst = outputPath(output, ".mp4");
+  const filters = [width && height ? `scale=${width}:${height}` : "", fps ? `fps=${fps}` : ""].filter(Boolean);
+  const args = ["-hide_banner", "-y", "-i", src, "-c:v", "libx264", "-preset", "medium", "-crf", String(crf), "-c:a", "aac", ...(filters.length ? ["-vf", filters.join(",")] : []), dst];
+  return result(await run(FFMPEG, args), { input: src, output: dst, filters, crf });
+});
+
+server.registerTool("video_audio", {
+  description: "Reemplaza o mezcla audio desde otro archivo dentro de la raíz autorizada.",
+  inputSchema: { input: z.string(), audio: z.string(), output: z.string(), mix: z.boolean().default(false) },
+}, async ({ input, audio, output, mix }) => {
+  const src = safePath(input, true), track = safePath(audio, true), dst = outputPath(output, ".mp4");
+  const args = ["-hide_banner", "-y", "-i", src, "-i", track, ...(mix ? ["-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first[a]", "-map", "0:v:0", "-map", "[a]"] : ["-map", "0:v:0", "-map", "1:a:0"]), "-c:v", "copy", "-c:a", "aac", "-shortest", dst];
+  return result(await run(FFMPEG, args), { input: src, audio: track, output: dst, mix });
+});
+
+server.registerTool("video_subtitles", {
+  description: "Quema subtítulos SRT dentro de la raíz autorizada en una salida MP4.",
+  inputSchema: { input: z.string(), subtitles: z.string(), output: z.string() },
+}, async ({ input, subtitles, output }) => {
+  const src = safePath(input, true), srt = safePath(subtitles, true), dst = outputPath(output, ".mp4");
+  const escaped = srt.replaceAll("\\", "/").replaceAll(":", "\\:");
+  return result(await run(FFMPEG, ["-hide_banner", "-y", "-i", src, "-vf", `subtitles='${escaped}'`, "-c:v", "libx264", "-c:a", "copy", dst]), { input: src, subtitles: srt, output: dst });
+});
+
+server.registerTool("video_preview", {
+  description: "Genera una vista previa pequeña y ligera en MP4.",
+  inputSchema: { input: z.string(), output: z.string(), seconds: z.number().positive().max(120).default(15) },
+}, async ({ input, output, seconds }) => {
+  const src = safePath(input, true), dst = outputPath(output, ".mp4");
+  return result(await run(FFMPEG, ["-hide_banner", "-y", "-i", src, "-t", String(seconds), "-vf", "scale=-2:360", "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-c:a", "aac", dst]), { input: src, output: dst, seconds });
+});
+
+server.registerTool("video_transcribe", {
+  description: "Transcribe localmente con whisper-cli si está instalado; genera texto nuevo.",
+  inputSchema: { input: z.string(), output: z.string() },
+}, async ({ input, output }) => {
+  const src = safePath(input, true), dst = outputPath(output, ".txt");
+  if (!existsSync(WHISPER) || !existsSync(MODEL)) return text({ ok: false, error: "Whisper local o su modelo no está disponible.", whisper: WHISPER, model: MODEL }, true);
+  const wav = join(dirname(dst), `.${basename(dst, ".txt")}.wav`);
+  const audio = await run(FFMPEG, ["-hide_banner", "-y", "-i", src, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
+  if (!audio.ok) return result(audio, { input: src });
+  const tr = await run(WHISPER, ["-m", MODEL, "-f", wav, "--no-timestamps", "-otxt", "-of", dst.slice(0, -4)], 600000);
+  try { (await import("node:fs/promises")).unlink(wav); } catch {}
+  return result(tr, { input: src, output: dst });
+});
+
+server.registerTool("video_export_mlt", {
+  description: "Exporta un proyecto MLT XML editable por Kdenlive, con clips locales dentro de la raíz.",
+  inputSchema: { input: z.string(), output: z.string(), title: z.string().max(120).default("Video edit") },
+}, async ({ input, output, title }) => {
+  const src = safePath(input, true), dst = outputPath(output, ".mlt");
+  const escaped = src.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const xml = `<?xml version="1.0" encoding="utf-8"?>\n<mlt LC_NUMERIC="C" version="7.0.0" title="${title.replaceAll('"', "&quot;")}"><profile description="HD 1080p" width="1920" height="1080" frame_rate_num="30" frame_rate_den="1"/><producer id="producer0"><property name="resource">${escaped}</property><property name="mlt_service">avformat</property></producer><playlist id="playlist0"><entry producer="producer0" in="0" out="89"/></playlist><tractor id="tractor0"><track producer="playlist0"/></tractor></mlt>\n`;
+  (await import("node:fs/promises")).writeFile(dst, xml, { mode: 0o600 });
+  return text({ ok: true, output: dst, editable: true, note: "Abrir en Kdenlive y verificar duración/perfil." });
+});
+
+await server.connect(new StdioServerTransport());

@@ -1,0 +1,27 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+const root = "/tmp/opencode/video-editor-mcp-test";
+await rm(root, { recursive: true, force: true }); await mkdir(root, { recursive: true });
+const input = join(root, "synthetic.mp4"), output = join(root, "cut.mp4");
+await new Promise((resolve, reject) => { const p = spawn("ffmpeg", ["-hide_banner","-loglevel","error","-f","lavfi","-i","color=c=blue:s=320x180:r=10","-f","lavfi","-i","anullsrc=r=8000:cl=mono","-t","2","-c:v","libx264","-c:a","aac","-shortest",input]); p.on("close", c => c ? reject(new Error(`ffmpeg ${c}`)) : resolve()); });
+test("MCP initialize/list responds and includes safe tools", async () => {
+  const transport = new StdioClientTransport({ command: process.execPath, args: ["server.mjs"], cwd: new URL(".", import.meta.url).pathname, env: { ...process.env, VIDEO_EDITOR_ROOT: root } });
+  const client = new Client({ name: "video-editor-test", version: "1.0" }, { capabilities: {} });
+  await client.connect(transport);
+  const catalog = await client.listTools();
+  const names = catalog.tools.map(t => t.name);
+  assert.ok(names.includes("video_probe")); assert.ok(names.includes("video_render")); assert.ok(names.includes("video_export_mlt"));
+  const response = await client.callTool({ name: "video_cut", arguments: { input, output, start: 0, duration: 1, reencode: true } });
+  assert.equal(response.isError, false); assert.match(response.content[0].text, /"ok":true/);
+  assert.ok((await import("node:fs")).existsSync(output));
+  const refused = await client.callTool({ name: "video_probe", arguments: { input: "/etc/passwd" } });
+  assert.equal(refused.isError, true);
+  const duplicate = await client.callTool({ name: "video_cut", arguments: { input, output, start: 0, duration: 1, reencode: true } });
+  assert.equal(duplicate.isError, true);
+  await client.close();
+});

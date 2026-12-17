@@ -34,6 +34,7 @@ generada con rutas absolutas. [Claude, Codex, Cursor, VS Code y otros clientes](
 | `cisco-packet-tracer` | local (stdio) | TypeScript/Node | Controla Packet Tracer vía su API de scripting y un puente HTTP: crear topologías, configurar PCs/IOS, ping, capturas. |
 | `playwright` | local (stdio) | Node (npm) | El kit abre Chromium con un perfil aislado. La configuración manual conecta Chrome por CDP. Ambos usan el paquete oficial `@playwright/mcp`. |
 | `desktop` | local (stdio) | Nativo de cada sistema | Selecciona `computer-use-linux`, Windows-MCP o Peekaboo y controla la sesión gráfica del equipo donde se inicia. Las herramientas y los efectos visuales dependen del controlador. |
+| `video-editor` | local (stdio) | Node + FFmpeg | Edición acotada por raíz autorizada, vista previa, subtítulos, audio, render reproducible, Whisper local y proyecto MLT para Kdenlive. |
 
 La [prueba de portabilidad](mcp-portatil/tests/portabilidad.py) se ejecuta en
 [Linux, Windows y macOS](https://github.com/njua4551-commits/MCP/actions/workflows/portabilidad.yml).
@@ -48,6 +49,7 @@ windows-control-mcp/         server.py + deploy.py + requirements.txt
 cisco-pt-mcp/             src/ (TS) + dist/ (JS compilado) + pt-extension/
 playwright-mcp/           Configuración y lanzador privado de Firefox
 computer-use-linux/       Escritorios virtuales, vista previa y configuración Linux
+video-editor-mcp/          Edición segura por stdio con FFmpeg, Whisper y MLT
 opencode.json.example     Configuración de los 4 MCP para Windows
 ```
 
