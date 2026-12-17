@@ -56,6 +56,9 @@ def check_relay(home, call):
 
 def check_team(home, call, flow):
     args = dict(name="demo", body="prueba aislada", mode="review", board="on")
+    rejected(call, "team.start", **(args | {"mode": " moa ", "advisor": "other"}))
+    rejected(call, "team.start", **(args | {"board": "on "}))
+    assert not call("team.list")
     job = call("team.start", **args)
     assert "nonce" not in call("team.start", **args)
     assert "nonce" not in str(call("team.list"))

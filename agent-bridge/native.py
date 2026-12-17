@@ -347,6 +347,11 @@ def _dispatch(b, op, params):
     check(set(params) <= {k.rstrip("?") for k in signature} and
           all(k in params for k in signature if not k.endswith("?")), "Firma incorrecta. Consulta help.")
     p = {k: clean(v, 4000 if k == "body" else 512) for k, v in params.items()}
+    if op.startswith("team."):
+        # The controller checks the exact mode and advisor before reserving a
+        # job. Never reinterpret the approved model, board or task identifier.
+        check(all(v == params[k] for k, v in p.items() if k != "body"),
+              "Usa parámetros de equipo sin espacios iniciales ni finales")
     check(re.fullmatch(r"\d{1,7}", p.get("offset", "0")))
     offset = int(p.get("offset", 0))
     if op == "help":
