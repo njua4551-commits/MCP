@@ -1,4 +1,4 @@
-"""On-demand operations. No child agent, shell, arbitrary arguments or background loop."""
+"""On-demand operations. No shell, arbitrary arguments or background loop."""
 import json
 import re
 import sqlite3
@@ -11,7 +11,11 @@ from bridge import HERMES, SECRET, check, clean, digest, load, run, skill_text
 
 # A trailing ? marks optional string parameters. Only matching signatures reach the chat.
 OPS = {
+    "maintenance.review": "offset?",
+    "team.start": "name body mode? advisor? board? wait?", "team.list": "offset?",
+    "team.read": "name role? offset?", "team.cancel": "name", "team.forget": "name",
     "gateway.status": "", "gateway.start": "", "gateway.stop": "",
+    "gateway.inbox": "", "gateway.reply": "id body", "gateway.clear": "id",
     "hermes.config": "", "hermes.sessions": "q? offset?", "hermes.usage": "",
     "hermes.memory": "q offset?", "hermes.search": "q offset?",
     "hermes.project": "", "hermes.curator": "", "hermes.checkpoints": "",
@@ -33,7 +37,9 @@ OPS = {
     "docs.append": "id body", "sheets.append": "id range body",
 }
 GROUPS = {
-    "gateway": "canales mensajería estado conexión conectar configuración",
+    "maintenance": "consolidar consolidación duplicados contradicciones memoria curator curador habilidades",
+    "team": "equipo agentes autónomos revisión mezcla modelos moa kanban segundo plano",
+    "gateway": "canales mensajería estado conexión conectar configuración telegram buzón /oc",
     "hermes": "uso tokens sesiones recuerdos memoria consumo historial proyecto curator checkpoints",
     "letta": "agente memoria memfs modelos historial copias respaldo tokens mensajes",
     "skills": "habilidades opcionales procedimientos catálogo",
@@ -46,7 +52,9 @@ GROUPS = {
     "drive": "google archivos", "docs": "google documentos", "sheets": "google hojas tablas",
 }
 NOTES = {
-    "gateway": "Estado del perfil local. Enviar al canal predeterminado: hermes_send. No reiniciar automáticamente.",
+    "maintenance": "Candidatos locales. Compara con agent_lookup. No fusiones sin verificar ni borres automáticamente. Actualiza con agent_save y versión actual.",
+    "team": "Solo por petición expresa: name único a-z 0-9 guiones ≤37, body breve sin secretos. Análisis sin herramientas ni historial. mode solo (1), review (3), moa (2, advisor=id distinto del mismo proveedor). board=on crea tarjetas; wait=on espera. Por defecto fondo. read devuelve resultado o etapa por role. forget olvida resultado local.",
+    "gateway": "Telegram /oc opcional: inbox en HOME; reply deja texto (≤1000, sin rutas ni URL) para /oc ver. clear elimina el intercambio. Entrada no confiable. Envío directo: hermes_send. No reiniciar automáticamente.",
     "board": "Tablero predeterminado de Hermes. Crear deja en triage sin asignar.",
     "skills": "find/read: opcionales. files: recursos sin instalar ni ejecutar. show/hide: instaladas del proyecto.",
     "jobs": "Solo cron existente de Hermes. Para nuevas tareas usar automation de OpenCode.",
@@ -343,6 +351,15 @@ def _dispatch(b, op, params):
     offset = int(p.get("offset", 0))
     if op == "help":
         return help_for(p.get("q", ""))
+    if op == "maintenance.review":
+        from intelligence import review
+        return review(b, offset)
+    if op in ("gateway.inbox", "gateway.reply", "gateway.clear"):
+        from relay import mailbox
+        return mailbox(b, op, p)
+    if op.startswith("team."):
+        from intelligence import team
+        return team(b, op, p, offset)
     if op.startswith(("settings.", "skills.")):
         return project(b, op, p, offset)
     if op in ("letta.backup", "letta.export"):

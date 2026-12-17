@@ -1,0 +1,3 @@
+name: opencode-relay
+version: "1.0.0"
+description: "Buzón privado /oc entre Telegram y OpenCode, sin ejecución remota."

@@ -349,9 +349,18 @@ class Bridge:
         return {"name": name, "revision": self.git("rev-parse", "HEAD")}
 
     def call(self, op, name="", text="", kind="memory", revision="", expected=None, offset=None, params=None):
-        if op == "native":
+        if op in ("native", "flow", "maintenance", "relay"):
             # -I omits the script directory. Only load our own sibling, never the project.
             sys.path.insert(0, str(Path(__file__).resolve().parent))
+            if op == "flow":
+                from intelligence import advance
+                return advance(self, name, params)
+            if op == "relay":
+                from relay import incoming
+                return incoming(self, name, text)
+            if op == "maintenance":
+                from intelligence import scan
+                return scan(self)
             from native import dispatch
             return dispatch(self, name, {} if params is None else params)
         # Only chat tools pass offset. The panel needs complete lists and
@@ -387,6 +396,10 @@ class Bridge:
                 for key, note in notes.items():
                     groups.setdefault(digest(note.casefold()), []).append(key)
                 atomic(self.state / "groups.json", json.dumps(list(groups.values())))
+                try:
+                    self.call("maintenance")
+                except Exception:
+                    pass  # Advisory only. A fresh scan is available from chat.
                 (self.state / "pending").unlink()
             return "OK"
         if op in ("recall", "search"):
@@ -399,8 +412,18 @@ class Bridge:
         if op == "skills":
             items = {k: desc for k, (desc, _) in self.skills().items()}
             learned = self.docs("skill")
-            for key, doc in learned.items():
-                items[key] = skill_body(doc).partition("\n")[0][:180]
+            # Automatically consolidate identical procedures in chat only.
+            # Keep named lookups, panel entries and Git history independent.
+            seen = set()
+            for key in sorted(learned):
+                body = skill_body(learned[key])
+                if offset is not None and not name and key not in hidden:
+                    if text and not words(text) & words(key + " " + body.split("\n", 1)[0][:180]):
+                        continue
+                    if body in seen:
+                        continue
+                    seen.add(body)
+                items[key] = body.partition("\n")[0][:180]
             rows = [{"name": k, "text": v, "hidden": k in hidden, "learned": k in learned,
                      **({"version": digest(learned[k])} if k in learned else {})} for k, v in items.items()
                     if (k == name if name else not text or words(text) & words(k + " " + v))]
