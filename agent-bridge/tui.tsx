@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { createResource, createSignal, onCleanup, Show } from "solid-js"
-import { bridge, type Row, type Status } from "./client.ts"
+import { bridge, channels, type Row, type Status } from "./client.ts"
 import { spawn } from "node:child_process"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -131,11 +131,7 @@ async function menu(ctx: Context, directory: string, changed: () => void, sectio
     if (option === "Mensajería") {
       const name = await pick("Destino predeterminado de Hermes", [
         "Configurar Gateway…",
-        "telegram",
-        "whatsapp",
-        "discord",
-        "signal",
-        "slack",
+        ...channels,
       ])
       if (!name) return
       if (name === "Configurar Gateway…") return await original(ctx, 0)

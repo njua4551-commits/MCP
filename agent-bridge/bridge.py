@@ -1,10 +1,8 @@
 """Project-scoped OpenCode adapter for local Letta MemFS and Hermes skills."""
 import fcntl
-from functools import cache
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -12,6 +10,8 @@ import sys
 import tempfile
 import time
 import unicodedata
+from functools import cache
+from pathlib import Path
 
 import yaml
 
@@ -47,12 +47,12 @@ def load(path, default):
     return json.loads(path.read_text()) if path.exists() else default
 
 
-def run(args, cwd, text=None):
+def run(args, cwd, text=None, *, accepted=(0,)):
     env = {k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "LANG", "TMPDIR")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                HERMES_HOME=str(HERMES))
     out = subprocess.run(args, cwd=cwd, input=text or "", capture_output=True, text=True,
-                         env=env, timeout=25)
+                         env=env, timeout=25, check=False)
     if args[:2] == ["hermes", "send"]:
         try:
             reply = json.loads(out.stdout)
@@ -62,7 +62,7 @@ def run(args, cwd, text=None):
         check(not reply.get("skipped"), "Hermes omitió el envío")
         check(not out.returncode and reply.get("success") and not reply.get("error"),
               "Envío no confirmado. Revisa el canal y el destino predeterminado en Gateway.")
-    check(not out.returncode, f"{args[0]}: operación fallida ({out.returncode})")
+    check(out.returncode in accepted, f"{args[0]}: operación fallida ({out.returncode})")
     return out.stdout.strip()
 
 
@@ -79,6 +79,13 @@ def valid_name(name):
 
 def skill_body(doc):
     return doc.partition("\n---\n")[2].strip() if doc.startswith("---\n") else doc.strip()
+
+
+def skill_text(value):
+    # Manuals contain credential examples. Redact before splitting into pages.
+    value = re.sub(r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?(?:-----END [^-\n]*PRIVATE KEY-----|\Z)",
+                   "[omitido]", value, flags=re.DOTALL)
+    return "\n".join("[omitido]" if SECRET.search(line) else line for line in value.split("\n"))
 
 
 @cache
@@ -143,6 +150,7 @@ class Bridge:
     def __init__(self, directory):
         project = Path(directory).resolve(strict=True)
         check(project.is_dir())
+        self.directory = project
         self.key = digest(str(project))[:16]
         self.state = DATA / "projects" / self.key
         self.state.mkdir(parents=True, exist_ok=True)
@@ -200,9 +208,9 @@ class Bridge:
                 continue
         return result
 
-    def skills(self):
+    def skills(self, optional=False):
         result = {}
-        base = HERMES / "skills"
+        base = HERMES / ("hermes-agent/optional-skills" if optional else "skills")
         if not base.is_dir():
             return result
         disabled = disabled_skills()
@@ -217,7 +225,7 @@ class Bridge:
                 meta = yaml.safe_load(path.read_text().split("\n---", 1)[0])
                 name = meta["name"]
                 if isinstance(name, str) and name not in disabled and "linux" in (meta.get("platforms") or ["linux"]):
-                    result[name] = (str(meta["description"])[:180], path)
+                    result[name] = (skill_text(str(meta["description"]))[:180], path)
             except (OSError, KeyError, TypeError, yaml.YAMLError, UnicodeError):
                 continue
         return result
@@ -284,7 +292,7 @@ class Bridge:
         check(kind in ("memory", "skill") and valid_name(name),
               "Usa un nombre de 1 a 37 letras minúsculas, números o guiones")
         if kind == "skill":
-            check(self.cfg["learning"] or text is None, "Aprendizaje desactivado")
+            check(self.cfg["learning"] or (text is None and not revision), "Aprendizaje desactivado")
             ident = f"oc-{self.key}-{name}"
             check(ident not in disabled_skills() and name not in disabled_skills(),
                   "Habilidad desactivada en Hermes")
@@ -340,11 +348,16 @@ class Bridge:
         (self.state / "pending").touch()
         return {"name": name, "revision": self.git("rev-parse", "HEAD")}
 
-    def call(self, op, name="", text="", kind="memory", revision="", expected=None, offset=None):
+    def call(self, op, name="", text="", kind="memory", revision="", expected=None, offset=None, params=None):
+        if op == "native":
+            # -I omits the script directory. Only load our own sibling, never the project.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from native import dispatch
+            return dispatch(self, name, {} if params is None else params)
         # Only chat tools pass offset. The panel needs complete lists and
         # access to hidden skills so the user can re-enable them.
         if offset is not None:
-            check(op in ("skills", "search") and type(offset) is int and offset >= 0)
+            check(op in ("skills", "search", "view", "history") and type(offset) is int and offset >= 0)
         hidden = self.cfg["hidden"]
         if op in ("skills", "view", "visibility") or kind == "skill":
             check(disabled_skills() is not None, "Revisa la configuración de habilidades de Hermes")
@@ -399,9 +412,14 @@ class Bridge:
             check(name not in hidden, "Habilidad desactivada")
             doc = self.docs("skill").get(name)
             if doc:
-                return skill_body(doc)
-            check(name in (items := self.skills()), "No existe")
-            return items[name][1].read_text()[:12000]
+                body = skill_body(doc)
+            else:
+                check(name in (items := self.skills()), "No existe")
+                body = skill_text(items[name][1].read_text())
+            if offset is None:
+                return body[:12000]
+            return body[offset:offset+2400] + (
+                f"\n[… offset={offset+2400}]" if len(body) > offset+2400 else "")
         if op == "visibility":
             check(any(x["name"] == name for x in self.call("skills")))
             hidden.remove(name) if name in hidden else hidden.append(name)
@@ -410,19 +428,21 @@ class Bridge:
         if op == "history":
             if not self.root:
                 return []
-            entries = self.git("log", "-50", "--format=%H %as %s", "--", "opencode")
+            check(not name or valid_name(name))
+            paths = [f"opencode/{t}/{name}.md" for t in ("memory", "skill")] if name else ["opencode"]
+            entries = self.git("log", "-50", "--format=%H %as %s", "--", *paths)
             result = []
             for line in entries.splitlines():
                 match = re.fullmatch(r"([0-9a-f]{40}) \S+ OpenCode: (memory|skill)/([a-z0-9-]+)", line)
                 if match:
                     rev, category, key = match.groups()
-                    if self.git("ls-tree","--name-only",rev,"--",f"opencode/{category}/{key}.md"):
+                    if self.git("ls-tree", "--name-only", rev, "--", f"opencode/{category}/{key}.md"):
                         result.append(line)
-            return result
+            return result if offset is None else result[offset:offset+4]
         if op in ("save", "delete", "restore"):
             if op == "restore":
                 check(revision and any(line.startswith(revision+" ") and line.endswith(f" OpenCode: {kind}/{name}")
-                                       for line in self.call("history")))
+                                       for line in self.call("history", name=name)))
             elif op == "save":
                 check(isinstance(text, str))
             if kind == "skill":
@@ -430,7 +450,8 @@ class Bridge:
             return self.change(kind, name, None if op == "delete" else text,
                                revision if op == "restore" else None, expected)
         if op == "send":
-            check(name in ("telegram", "whatsapp", "discord", "signal", "slack"))
+            check(name in ("telegram", "whatsapp", "discord", "signal", "slack", "email",
+                           "matrix", "mattermost", "sms", "bluebubbles", "whatsapp_cloud"))
             text = clean(text, 2000)
             check(not re.search(r"MEDIA:|\[\[(?:as_document|audio_as_voice)\]\]", text, re.I),
                   "Solo se admite texto, sin directivas de adjuntos")

@@ -3,6 +3,20 @@ import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
+export const channels = [
+  "telegram",
+  "whatsapp",
+  "discord",
+  "signal",
+  "slack",
+  "email",
+  "matrix",
+  "mattermost",
+  "sms",
+  "bluebubbles",
+  "whatsapp_cloud",
+]
+
 export type Row = {
   name: string
   text: string
@@ -25,6 +39,7 @@ export type Status = {
 }
 export type Request = {
   op: string
+  params?: Record<string, string>
   offset?: number
   name?: string
   text?: string
@@ -71,7 +86,7 @@ export function bridge<T>(
         if (reply.error) reject(new Error(reply.error))
         else resolve(reply.result)
       } catch {
-        reject(new Error("Puente local no disponible"))
+        reject(new Error("Sin confirmación del puente; verifica el estado antes de repetir"))
       }
     })
     child.stdin.end(JSON.stringify({ ...request, directory }))
