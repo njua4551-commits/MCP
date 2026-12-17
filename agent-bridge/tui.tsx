@@ -2,6 +2,75 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { createResource, onCleanup, Show } from "solid-js"
 import { bridge, type Row, type Status } from "./client.ts"
+import { spawn } from "node:child_process"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { existsSync } from "node:fs"
+
+const panels = [
+  ["Hermes · Gateway y canales", "hermes", "gateway", "setup"],
+  ["Hermes · Panel web", "hermes", "webapp"],
+  ["Hermes · Modelos y proveedores", "hermes", "model"],
+  ["Hermes · Herramientas por canal", "hermes", "tools"],
+  ["Hermes · Habilidades", "hermes", "skills", "config"],
+  ["Hermes · Voz", "hermes", "setup", "tts"],
+  ["Hermes · Terminal", "hermes", "setup", "terminal"],
+  ["Hermes · Configuración completa", "hermes", "setup"],
+  ["Letta · Cuenta y modo local", "letta", "setup"],
+  ["Letta · Agentes y conversaciones", "letta", "--backend", "local", "--resume"],
+] as const
+
+const opened = new Set<string>()
+
+async function original(ctx: Context, index?: number) {
+  const { dialog, toast } = ctx.ui
+  const choice =
+    index ??
+    (await dialog.select({
+      title: "Paneles originales",
+      options: panels.map(([title], value) => ({ title, value: String(value) })),
+    }))
+  if (choice === undefined) return
+  const [title, app, ...args] = panels[Number(choice)]
+  if (opened.has(title)) return toast.show({ message: "El panel ya está abierto" })
+  if (
+    args[0] === "webapp" &&
+    !(await dialog.confirm({
+      title: "Abrir Hermes en el navegador",
+      message:
+        "Hermes puede habilitar la web e iniciar o reiniciar Gateway. Cerrar la pestaña no detiene Gateway.",
+    }))
+  )
+    return
+  const home = homedir()
+  const bin = join(home, app === "hermes" ? ".local/bin/hermes" : ".npm-global/bin/letta")
+  if (!existsSync(bin)) throw new Error(`No se encontró ${app}`)
+  if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY)
+    throw new Error("Abre OpenCode en una sesión gráfica para usar este panel")
+  const env = { ...process.env, HERMES_HOME: join(home, ".hermes") }
+  for (const key of Object.keys(env)) if (key.startsWith("OPENCODE_")) Reflect.deleteProperty(env, key)
+  opened.add(title)
+  const child = spawn(
+    "/usr/bin/kitty",
+    ["-o", "confirm_os_window_close=0", "--title", title, "--directory", home, "--", bin, ...args],
+    {
+      cwd: home,
+      env,
+      stdio: "ignore",
+      detached: true,
+    },
+  )
+  child.once("error", () => {
+    opened.delete(title)
+    toast.show({ message: `No se pudo abrir ${title}`, variant: "error" })
+  })
+  child.once("exit", (code) => {
+    opened.delete(title)
+    if (code && code !== 130)
+      toast.show({ message: `${title} terminó con código ${code}`, variant: "error" })
+  })
+  child.unref()
+}
 
 async function schedules(ctx: Context, directory: string) {
   const api = ctx.client.experimental.automation
@@ -44,12 +113,15 @@ async function menu(ctx: Context, directory: string, section?: string) {
         "Historial",
         "Automatizaciones",
         "Mensajería",
+        "Paneles originales",
         "Configuración",
       ]))
     if (!option) return
+    if (option === "Paneles originales") return await original(ctx)
     if (option === "Automatizaciones") return await schedules(ctx, directory)
     if (option === "Mensajería") {
       const name = await pick("Destino predeterminado de Hermes", [
+        "Configurar Gateway…",
         "telegram",
         "whatsapp",
         "discord",
@@ -57,6 +129,7 @@ async function menu(ctx: Context, directory: string, section?: string) {
         "slack",
       ])
       if (!name) return
+      if (name === "Configurar Gateway…") return await original(ctx, 0)
       const text = await dialog.prompt({ title: `Mensaje · ${name}` })
       if (!text || !(await dialog.confirm({ title: `Enviar por ${name}`, message: text }))) return
       await call("send", { name, text })
@@ -248,6 +321,9 @@ function Center(props: { ctx: Context; sessionID: string }) {
               )}
               <text fg={theme.muted} onMouseUp={() => open()}>
                 {"  Administrar…"}
+              </text>
+              <text fg={theme.muted} onMouseUp={() => open("Paneles originales")}>
+                {"  Paneles originales ↗"}
               </text>
             </>
           )}
