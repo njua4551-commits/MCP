@@ -124,10 +124,22 @@ server.registerTool("video_export_mlt", {
   inputSchema: { input: z.string(), output: z.string(), title: z.string().max(120).default("Video edit") },
 }, async ({ input, output, title }) => {
   const src = safePath(input, true), dst = outputPath(output, ".mlt");
-  const escaped = src.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const xml = `<?xml version="1.0" encoding="utf-8"?>\n<mlt LC_NUMERIC="C" version="7.0.0" title="${title.replaceAll('"', "&quot;")}"><profile description="HD 1080p" width="1920" height="1080" frame_rate_num="30" frame_rate_den="1"/><producer id="producer0"><property name="resource">${escaped}</property><property name="mlt_service">avformat</property></producer><playlist id="playlist0"><entry producer="producer0" in="0" out="89"/></playlist><tractor id="tractor0"><track producer="playlist0"/></tractor></mlt>\n`;
+  const probe = await run(FFPROBE, ["-v", "error", "-show_format", "-show_streams", "-of", "json", src]);
+  if (!probe.ok) return result(probe, { input: src });
+  const metadata = JSON.parse(probe.stdout);
+  const stream = metadata.streams?.find(s => s.codec_type === "video") ?? {};
+  const [fpsNum, fpsDen] = String(stream.avg_frame_rate || "30/1").split("/").map(Number);
+  const frameRateNum = Number.isFinite(fpsNum) && fpsNum > 0 ? fpsNum : 30;
+  const frameRateDen = Number.isFinite(fpsDen) && fpsDen > 0 ? fpsDen : 1;
+  const duration = Number(metadata.format?.duration || stream.duration || 0);
+  const out = Math.max(0, Math.ceil(duration * frameRateNum / frameRateDen) - 1);
+  const xmlEscape = value => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const escaped = xmlEscape(src);
+  const width = Number.isInteger(stream.width) ? stream.width : 1920;
+  const height = Number.isInteger(stream.height) ? stream.height : 1080;
+  const xml = `<?xml version="1.0" encoding="utf-8"?>\n<mlt LC_NUMERIC="C" version="7.0.0" title="${xmlEscape(title)}"><profile description="MCP ${width}x${height}" width="${width}" height="${height}" frame_rate_num="${frameRateNum}" frame_rate_den="${frameRateDen}"/><producer id="producer0"><property name="resource">${escaped}</property><property name="mlt_service">avformat</property></producer><playlist id="playlist0"><entry producer="producer0" in="0" out="${out}"/></playlist><tractor id="tractor0"><track producer="playlist0"/></tractor></mlt>\n`;
   (await import("node:fs/promises")).writeFile(dst, xml, { mode: 0o600 });
-  return text({ ok: true, output: dst, editable: true, note: "Abrir en Kdenlive y verificar duración/perfil." });
+  return text({ ok: true, output: dst, editable: true, profile: { width, height, frame_rate_num: frameRateNum, frame_rate_den: frameRateDen }, out, duration, note: "Abrir en Kdenlive y verificar duración/perfil." });
 });
 
 await server.connect(new StdioServerTransport());
