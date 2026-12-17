@@ -1,0 +1,282 @@
+import { Plugin } from "@opencode/plugin/tui"
+import type { Context } from "@opencode/plugin/tui/context"
+import { createResource, onCleanup, Show } from "solid-js"
+import { bridge, type Row, type Status } from "./client.ts"
+
+async function schedules(ctx: Context, directory: string) {
+  const api = ctx.client.experimental.automation
+  const rows = await api.list({ directory })
+  const dialog = ctx.ui.dialog
+  if (!rows.length)
+    return dialog.alert({
+      title: "Automatizaciones",
+      message: "Sin tareas. Puedes pedirme que programe una en el chat.",
+    })
+  const labels = { paused: "Pausada", active: "Activa", done: "Terminada" }
+  const id = await dialog.select({
+    title: "Automatizaciones",
+    options: rows.map((job) => ({
+      title: job.name,
+      value: job.id,
+      description: labels[job.status],
+    })),
+  })
+  const job = rows.find((row) => row.id === id)
+  if (!job || job.status === "done") return
+  const paused = job.status === "paused"
+  if (await dialog.confirm({ title: paused ? "Reanudar tarea" : "Pausar tarea", message: job.name })) {
+    if (paused) await api.resume({ automationID: job.id })
+    else await api.pause({ automationID: job.id })
+  }
+}
+
+async function menu(ctx: Context, directory: string, section?: string) {
+  const { dialog, toast } = ctx.ui
+  const call = <T,>(op: string, params = {}) => bridge<T>(directory, { op, ...params })
+  const pick = (title: string, options: string[]) =>
+    dialog.select({ title, options: options.map((value) => ({ title: value, value })) })
+  try {
+    const option =
+      section ??
+      (await pick("Centro de inteligencia", [
+        "Recuerdos",
+        "Habilidades",
+        "Historial",
+        "Automatizaciones",
+        "Mensajería",
+        "Configuración",
+      ]))
+    if (!option) return
+    if (option === "Automatizaciones") return await schedules(ctx, directory)
+    if (option === "Mensajería") {
+      const name = await pick("Destino predeterminado de Hermes", [
+        "telegram",
+        "whatsapp",
+        "discord",
+        "signal",
+        "slack",
+      ])
+      if (!name) return
+      const text = await dialog.prompt({ title: `Mensaje · ${name}` })
+      if (!text || !(await dialog.confirm({ title: `Enviar por ${name}`, message: text }))) return
+      await call("send", { name, text })
+    } else if (option === "Configuración") {
+      const s = await call<Status>("status")
+      const items = [
+        ["recall", "Recuperar recuerdos", s.recall],
+        ["learning", "Aprender procedimientos", s.learning],
+        ["remember", "Recordar decisiones y preferencias", s.remember],
+        ["semantic", "Búsqueda semántica", s.semantic && s.model],
+      ] as const
+      const name = await dialog.select({
+        title: "Configuración · este directorio",
+        options: items.map(([value, title, on]) => ({
+          title,
+          value,
+          description: on ? "Sí" : "No",
+        })),
+      })
+      if (!name) return
+      await call("toggle", { name })
+    } else if (option === "Historial") {
+      const history = await call<string[]>("history")
+      if (!history.length)
+        return await dialog.alert({ title: option, message: "Todavía no hay versiones." })
+      const line = await dialog.select({
+        title: "Versiones de MemFS",
+        options: history.map((value) => ({
+          value,
+          title: value.slice(62),
+          description: value.slice(41, 51),
+        })),
+      })
+      const match = line?.match(/^(\w+) \S+ OpenCode: (memory|skill)\/(.+)$/)
+      if (!match || !(await dialog.confirm({ title: "Restaurar versión", message: line! }))) return
+      const [, revision, kind, name] = match
+      await call("restore", { revision, kind, name })
+    } else {
+      const skills = option === "Habilidades"
+      const kind = skills ? "skill" : "memory"
+      const list = (text = "") => call<Row[]>(skills ? "skills" : "search", { text })
+      const rows = await list()
+      const select = (rows: Row[], first: boolean) =>
+        dialog.select({
+          title: option,
+          options: [
+            ...(first
+              ? [
+                  { title: "Buscar…", value: "?" },
+                  { title: "Crear…", value: "+" },
+                ]
+              : []),
+            ...rows.map((row) => ({
+              title: row.name,
+              value: row.name,
+              description: row.hidden ? "Desactivada" : row.text.slice(0, 90),
+            })),
+          ],
+        })
+      let name = await select(rows, true)
+      if (name === "?") {
+        const text = await dialog.prompt({ title: "Buscar" })
+        if (!text) return
+        const found = await list(text)
+        if (!found.length) return await dialog.alert({ title: option, message: "Sin resultados." })
+        name = await select(found, false)
+        rows.push(...found)
+      }
+      if (!name) return
+      const row = rows.find((item) => item.name === name)
+      let value = ""
+      if (name === "+") {
+        name = await dialog.prompt({ title: "Nombre", placeholder: "letras-minusculas-y-guiones" })
+        if (!name) return
+        if (rows.some((item) => item.name === name)) throw new Error("Ya existe ese nombre")
+      } else {
+        const actions = row?.hidden
+          ? ["Activar"]
+          : [
+              "Ver",
+              ...(skills ? ["Desactivar"] : []),
+              ...(!skills || (row as Row & { learned?: boolean })?.learned
+                ? ["Editar", "Eliminar"]
+                : []),
+            ]
+        const action = await pick(name, actions)
+        if (!action) return
+        if (action === "Activar" || action === "Desactivar") {
+          await call("visibility", { name })
+          return
+        }
+        if (action === "Eliminar") {
+          if (
+            await dialog.confirm({
+              title: "Eliminar de la vista actual",
+              message: `${name} seguirá en el historial local.`,
+            })
+          )
+            await call("delete", { kind, name })
+          return
+        }
+        value = skills ? await call<string>("view", { name }) : (row?.text ?? "")
+        if (action === "Ver") return await dialog.alert({ title: name, message: value })
+      }
+      const input = await dialog.prompt({
+        title: name,
+        value: skills ? value.replaceAll("\n", "\\n") : value,
+        description: skills
+          ? "Descripción y pasos comprobados. Usa \\n para separar líneas."
+          : "Recuerdo local del proyecto.",
+      })
+      const text = skills ? input?.replaceAll("\\n", "\n") : input
+      if (!text) return
+      await call("save", { name, text, kind })
+      void call("idle").catch(() => {})
+    }
+    toast.show({ message: "Acción completada" })
+  } catch (error) {
+    toast.show({
+      message: error instanceof Error ? error.message : "Acción no disponible",
+      variant: "error",
+    })
+  }
+}
+
+function Center(props: { ctx: Context; sessionID: string }) {
+  const { ctx } = props
+  const [view, update] = ctx.storage.store("center", { initial: { open: false } })
+  const directory = () =>
+    (ctx.data.session.get(props.sessionID)?.location ?? ctx.location ?? ctx.data.location.default())
+      .directory
+  const [data, { refetch }] = createResource(
+    () => view.open && directory(),
+    async (dir) => bridge<Status>(dir, { op: "status" }).catch(() => null),
+  )
+  const stop = ctx.data.on("session.execution.succeeded", () => {
+    if (view.open) void refetch()
+  })
+  onCleanup(stop)
+  const open = (section?: string) =>
+    void menu(ctx, directory(), section).finally(() => {
+      if (view.open) void refetch()
+    })
+  const theme = ctx.theme.text
+  const row = (title: string, value: string, ok: boolean, section: string) => (
+    <box flexDirection="row" justifyContent="space-between" onMouseUp={() => open(section)}>
+      <text fg={theme.muted}>{title}</text>
+      <text fg={ok ? theme.base : theme.feedback.warning.base}>{value}</text>
+    </box>
+  )
+  return (
+    <box>
+      <text
+        fg={theme.base}
+        onMouseUp={() =>
+          void update((d) => {
+            d.open = !d.open
+          })
+        }
+      >
+        <b>{view.open ? "▼ " : "▶ "}Centro de inteligencia</b>
+      </text>
+      <Show when={view.open}>
+        <Show
+          when={data()}
+          fallback={
+            <text fg={theme.muted}>{data.loading ? "Consultando…" : "Puente no disponible"}</text>
+          }
+        >
+          {(s) => (
+            <>
+              {row(
+                "Hermes · habilidades",
+                s().hermes ? `${s().skills}` : "No disponible",
+                s().hermes,
+                "Habilidades",
+              )}
+              {row(
+                "Letta · recuerdos",
+                s().letta ? `${s().memory}` : "No disponible",
+                s().letta,
+                "Recuerdos",
+              )}
+              {row(
+                "Aprendizaje",
+                s().learning ? `${s().learned} ${s().learned === 1 ? "nueva" : "nuevas"}` : "Pausado",
+                s().learning,
+                "Configuración",
+              )}
+              <text fg={theme.muted} onMouseUp={() => open()}>
+                {"  Administrar…"}
+              </text>
+            </>
+          )}
+        </Show>
+      </Show>
+    </box>
+  )
+}
+
+export default Plugin.define({
+  id: "local.intelligence",
+  setup(ctx) {
+    ctx.keymap.layer(() => ({
+      mode: "global",
+      priority: 100,
+      commands: [
+        {
+          id: "local.intelligence.open",
+          title: "Centro de inteligencia",
+          group: "Inteligencia",
+          palette: true,
+          slash: { name: "inteligencia" },
+          run: () => menu(ctx, (ctx.location ?? ctx.data.location.default()).directory),
+        },
+      ],
+    }))
+    return ctx.ui.slot({
+      append: "sidebar.content",
+      render: (input) => <Center ctx={ctx} sessionID={input.sessionID} />,
+    })
+  },
+})
