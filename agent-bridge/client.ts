@@ -25,6 +25,7 @@ export type Status = {
 }
 export type Request = {
   op: string
+  offset?: number
   name?: string
   text?: string
   kind?: string

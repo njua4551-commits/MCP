@@ -136,7 +136,7 @@ def vectores(texts):
 
 def words(text):
     plain = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
-    return set(re.findall(r"[\w-]{3,}", plain)) - set("las los para con una del que como por este".split())
+    return set(re.findall(r"\b(?:qr|[\w-]{3,})\b", plain)) - set("las los para con una del que como por este".split())
 
 
 class Bridge:
@@ -234,10 +234,14 @@ class Bridge:
             atomic(cache, json.dumps(new))
         return new
 
-    def search(self, query, recall=False):
+    def search(self, query, recall=False, offset=None, name=""):
         notes = self.docs("memory")
         if not notes or (recall and not self.cfg["recall"]):
             return []
+        if name:
+            if name not in notes:
+                return []
+            return [dict(name=name, text=notes[name], score=1, version=digest(notes[name]))]
         if recall:
             for keys in load(self.state / "groups.json", []):
                 for k in keys[1:]:
@@ -245,17 +249,21 @@ class Bridge:
                         del notes[k]
         tokens = words(query)
         scores = {k: len(tokens & words(k + " " + v)) / max(1, len(tokens)) for k, v in notes.items()}
+        similarity = {}
         if self.cfg["semantic"] and query and model_ready():
             try:
                 vectors = self.index(notes)
                 q = next(vectores([query]))
                 for k, text in notes.items():
                     cosine = sum(a*b for a, b in zip(q, vectors[digest(text)]))
+                    similarity[k] = cosine
                     scores[k] = max(scores[k], cosine)
             except Exception:
                 pass
         results, seen = [], set()
-        for k in sorted(scores, key=scores.get, reverse=True):
+        # Short queries often give many notes the same lexical score. Prefer
+        # the closest meaning, with a stable name tie-break for pagination.
+        for k in sorted(scores, key=lambda k: (-scores[k], -similarity.get(k, 0), k)):
             if query and scores[k] < (0.46 if recall else 0.25):
                 continue
             if recall and notes[k].casefold() in seen:
@@ -265,6 +273,8 @@ class Bridge:
             if not recall:
                 row["version"] = digest(notes[k])
             results.append(row)
+        if offset is not None:
+            return results[offset:offset + 4]
         return results[:3 if recall else 100]
 
     def invalidate(self):
@@ -330,7 +340,11 @@ class Bridge:
         (self.state / "pending").touch()
         return {"name": name, "revision": self.git("rev-parse", "HEAD")}
 
-    def call(self, op, name="", text="", kind="memory", revision="", expected=None):
+    def call(self, op, name="", text="", kind="memory", revision="", expected=None, offset=None):
+        # Only chat tools pass offset. The panel needs complete lists and
+        # access to hidden skills so the user can re-enable them.
+        if offset is not None:
+            check(op in ("skills", "search") and type(offset) is int and offset >= 0)
         hidden = self.cfg["hidden"]
         if op in ("skills", "view", "visibility") or kind == "skill":
             check(disabled_skills() is not None, "Revisa la configuración de habilidades de Hermes")
@@ -368,15 +382,19 @@ class Bridge:
                 return dict(learning=self.cfg["learning"], remember=self.cfg["remember"],
                             project=self.key, generation=self.generation.read_text() if self.generation.exists() else "",
                             notes=self.search(text, True))
-            return self.search(text)
+            return self.search(text, offset=offset, name=name)
         if op == "skills":
             items = {k: desc for k, (desc, _) in self.skills().items()}
             learned = self.docs("skill")
             for key, doc in learned.items():
                 items[key] = skill_body(doc).partition("\n")[0][:180]
-            return [{"name": k, "text": v, "hidden": k in hidden, "learned": k in learned,
+            rows = [{"name": k, "text": v, "hidden": k in hidden, "learned": k in learned,
                      **({"version": digest(learned[k])} if k in learned else {})} for k, v in items.items()
-                    if not text or words(text) & words(k + " " + v)]
+                    if (k == name if name else not text or words(text) & words(k + " " + v))]
+            if offset is None:
+                return rows
+            visible = sorted((row for row in rows if not row["hidden"]), key=lambda row: row["name"])
+            return visible[offset:offset + 4]
         if op == "view":
             check(name not in hidden, "Habilidad desactivada")
             doc = self.docs("skill").get(name)

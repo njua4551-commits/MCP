@@ -103,9 +103,21 @@ def main():
         assert call("view", name="prueba") == skill
         call("visibility", name="prueba")
         call("view", name="prueba", error=True)
+        assert call("skills", name="prueba")[0]["hidden"]
+        assert not call("skills", name="prueba", offset=0)
         call("toggle", name="learning")
         call("save", kind="skill", name="prueba", text="Verificar\nPaso 3", error=True)
         print("OK: disable recall, restore, update skill, hide skill, pause learning")
+        for i in range(6):
+            call("save", name=f"mesa-{i}", text=f"QR de la mesa {i}")
+        first = call("search", text="qr", offset=0)
+        second = call("search", text="qr", offset=4)
+        assert len(first) == 4 and len(second) == 2
+        assert first + second == call("search", text="qr")
+        assert call("search", name=second[1]["name"], offset=0) == [second[1]]
+        assert not call("search", name="inexistente", offset=0)
+        call("search", offset=-1, error=True)
+        print("OK: complete panel, hidden skills, paged chat, exact name and version")
         agent = next(store.glob("projects/*/agent")).read_text()
         status = subprocess.check_output(
             ["letta", "--backend", "local", "memory", "status", "--agent", agent],
