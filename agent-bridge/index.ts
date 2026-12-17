@@ -1,16 +1,33 @@
 import type { Plugin } from "@opencode/plugin"
-import { bridge, type Request, type Row } from "./client.ts"
+import { createHash } from "node:crypto"
+import { bridge, current, type Request, type Row } from "./client.ts"
 
 const channels = ["telegram", "whatsapp", "discord", "slack", "signal"]
 const text = { type: "string", maxLength: 1500 }
 const name = { type: "string", maxLength: 120 }
+
+// DCP may append markers and reminders before this hook runs. Keep them in
+// OpenCode's messages, but never embed them as part of the user's question.
+function queryText(text: string) {
+  return text
+    .replace(/<dcp-system-reminder\b[^>]*>[\s\S]*?<\/dcp-system-reminder>/gi, "")
+    .replace(/<dcp-message-id\b[^>]*>[^<]*<\/dcp-message-id>\s*$/i, "")
+    .replace(/(?:^|\n)@(?:b?\d+|blocked)@(?: \[(?:low|medium|high)\])?\s*$/i, "")
+    .trim()
+}
 
 export default {
   id: "local.agent-bridge",
   async setup(ctx) {
     const directory = ctx.location.directory
     const dirty = new Set<string>()
-    type Recall = { learning: boolean; remember: boolean; notes: Row[] }
+    type Recall = {
+      learning: boolean
+      remember: boolean
+      notes: Row[]
+      project: string
+      generation: string
+    }
     const cache = new Map<string, Recall & { key: string; time: number }>()
     await ctx.tool.transform((editor) => {
       function add(
@@ -43,7 +60,9 @@ export default {
             })
             if (input.op === "send" && !channels.includes(input.name!))
               throw new Error("Canal no válido")
-            const result = await bridge(directory, input, tool.signal)
+            const request =
+              permission === "edit" ? { ...input, expected: input.expected ?? "" } : input
+            const result = await bridge(directory, request, tool.signal)
             if (permission === "edit") {
               dirty.add(sessionID)
               cache.clear()
@@ -66,11 +85,12 @@ export default {
       )
       add(
         "agent_save",
-        "MemFS local. save o delete por nombre slug. skill: descripción en primera línea y pasos probados. No guardar secretos ni chats.",
+        "MemFS: save o delete (nombre a-z, 0-9, guiones, hasta 37). Al editar/eliminar pasa version de agent_lookup en expected; al crear usa expected vacío. skill: descripción y pasos probados. No guardar secretos ni chats.",
         {
           op: { enum: ["save", "delete"] },
           kind: { enum: ["memory", "skill"] },
           name,
+          expected: { type: "string", maxLength: 64 },
           text: { type: "string", maxLength: 8000 },
         },
         ["op", "kind", "name"],
@@ -79,7 +99,7 @@ export default {
       )
       add(
         "hermes_send",
-        "Enviar solo por petición expresa al destino predeterminado configurado en Hermes.",
+        "Enviar solo texto sin adjuntos por petición expresa al destino predeterminado de Hermes.",
         { op: { enum: ["send"] }, name: { enum: channels }, text },
         ["op", "name", "text"],
         ["send"],
@@ -87,19 +107,24 @@ export default {
       )
     })
     await ctx.session.hook("context", async (input) => {
-      const user = input.messages.findLast((m) => m.role === "user")
+      let query = ""
+      const user = input.messages.findLast((m) => {
+        if (m.role !== "user") return false
+        query = m.content
+          .map((p) => (p.type === "text" ? queryText(p.text) : ""))
+          .join(" ")
+          .trim()
+          .slice(-1200)
+        return !!query
+      })
       if (!user || user.role !== "user") return
-      const key = user.content
-        .map((p) => (p.type === "text" ? p.text : ""))
-        .join(" ")
-        .slice(-1200)
-      if (!key.trim()) return
+      const key = createHash("sha256").update(query).digest("hex")
       try {
         let info = cache.get(input.sessionID)
-        if (!info || info.key !== key || Date.now() - info.time > 60000) {
+        if (!info || info.key !== key || Date.now() - info.time > 60000 || !(await current(info))) {
           const result = await bridge<Recall>(
             directory,
-            { op: "recall", text: key },
+            { op: "recall", text: query },
             undefined,
             2200,
           )

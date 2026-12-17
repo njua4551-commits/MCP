@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
-import { createResource, onCleanup, Show } from "solid-js"
+import { createResource, createSignal, onCleanup, Show } from "solid-js"
 import { bridge, type Row, type Status } from "./client.ts"
 import { spawn } from "node:child_process"
 import { homedir } from "node:os"
@@ -48,7 +48,8 @@ async function original(ctx: Context, index?: number) {
   if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY)
     throw new Error("Abre OpenCode en una sesión gráfica para usar este panel")
   const env = { ...process.env, HERMES_HOME: join(home, ".hermes") }
-  for (const key of Object.keys(env)) if (key.startsWith("OPENCODE_")) Reflect.deleteProperty(env, key)
+  for (const key of Object.keys(env))
+    if (key.startsWith("OPENCODE_")) Reflect.deleteProperty(env, key)
   opened.add(title)
   const child = spawn(
     "/usr/bin/kitty",
@@ -93,15 +94,23 @@ async function schedules(ctx: Context, directory: string) {
   const job = rows.find((row) => row.id === id)
   if (!job || job.status === "done") return
   const paused = job.status === "paused"
-  if (await dialog.confirm({ title: paused ? "Reanudar tarea" : "Pausar tarea", message: job.name })) {
+  if (
+    await dialog.confirm({ title: paused ? "Reanudar tarea" : "Pausar tarea", message: job.name })
+  ) {
     if (paused) await api.resume({ automationID: job.id })
     else await api.pause({ automationID: job.id })
   }
 }
 
-async function menu(ctx: Context, directory: string, section?: string) {
+async function menu(ctx: Context, directory: string, changed: () => void, section?: string) {
   const { dialog, toast } = ctx.ui
-  const call = <T,>(op: string, params = {}) => bridge<T>(directory, { op, ...params })
+  const call = async <T,>(op: string, params = {}) => {
+    const result = await bridge<T>(directory, { op, ...params })
+    const edited = ["save", "delete", "restore"].includes(op)
+    if (edited || op === "toggle" || op === "visibility") changed()
+    if (edited) void bridge(directory, { op: "idle" }).catch(() => {})
+    return result
+  }
   const pick = (title: string, options: string[]) =>
     dialog.select({ title, options: options.map((value) => ({ title: value, value })) })
   try {
@@ -146,10 +155,15 @@ async function menu(ctx: Context, directory: string, section?: string) {
         options: items.map(([value, title, on]) => ({
           title,
           value,
-          description: on ? "Sí" : "No",
+          description: value === "semantic" && !s.model ? "Sin modelo" : on ? "Sí" : "No",
         })),
       })
       if (!name) return
+      if (name === "semantic" && !s.model)
+        return await dialog.alert({
+          title: "Búsqueda semántica",
+          message: "Falta el modelo local o su tokenizador. Se buscará por palabras.",
+        })
       await call("toggle", { name })
     } else if (option === "Historial") {
       const history = await call<string[]>("history")
@@ -196,7 +210,7 @@ async function menu(ctx: Context, directory: string, section?: string) {
         const found = await list(text)
         if (!found.length) return await dialog.alert({ title: option, message: "Sin resultados." })
         name = await select(found, false)
-        rows.push(...found)
+        rows.unshift(...found)
       }
       if (!name) return
       const row = rows.find((item) => item.name === name)
@@ -211,9 +225,7 @@ async function menu(ctx: Context, directory: string, section?: string) {
           : [
               "Ver",
               ...(skills ? ["Desactivar"] : []),
-              ...(!skills || (row as Row & { learned?: boolean })?.learned
-                ? ["Editar", "Eliminar"]
-                : []),
+              ...(!skills || row?.learned ? ["Editar", "Eliminar"] : []),
             ]
         const action = await pick(name, actions)
         if (!action) return
@@ -227,8 +239,10 @@ async function menu(ctx: Context, directory: string, section?: string) {
               title: "Eliminar de la vista actual",
               message: `${name} seguirá en el historial local.`,
             })
-          )
-            await call("delete", { kind, name })
+          ) {
+            await call("delete", { kind, name, expected: row?.version })
+            toast.show({ message: "Elemento eliminado" })
+          }
           return
         }
         value = skills ? await call<string>("view", { name }) : (row?.text ?? "")
@@ -243,8 +257,7 @@ async function menu(ctx: Context, directory: string, section?: string) {
       })
       const text = skills ? input?.replaceAll("\\n", "\n") : input
       if (!text) return
-      await call("save", { name, text, kind })
-      void call("idle").catch(() => {})
+      await call("save", { name, text, kind, expected: row?.version ?? "" })
     }
     toast.show({ message: "Acción completada" })
   } catch (error) {
@@ -255,24 +268,21 @@ async function menu(ctx: Context, directory: string, section?: string) {
   }
 }
 
-function Center(props: { ctx: Context; sessionID: string }) {
+function Center(props: { ctx: Context; sessionID: string; revision: number; changed: () => void }) {
   const { ctx } = props
   const [view, update] = ctx.storage.store("center", { initial: { open: false } })
   const directory = () =>
     (ctx.data.session.get(props.sessionID)?.location ?? ctx.location ?? ctx.data.location.default())
       .directory
   const [data, { refetch }] = createResource(
-    () => view.open && directory(),
-    async (dir) => bridge<Status>(dir, { op: "status" }).catch(() => null),
+    () => view.open && { directory: directory(), revision: props.revision },
+    async (source) => bridge<Status>(source.directory, { op: "status" }).catch(() => null),
   )
   const stop = ctx.data.on("session.execution.succeeded", () => {
     if (view.open) void refetch()
   })
   onCleanup(stop)
-  const open = (section?: string) =>
-    void menu(ctx, directory(), section).finally(() => {
-      if (view.open) void refetch()
-    })
+  const open = (section?: string) => void menu(ctx, directory(), props.changed, section)
   const theme = ctx.theme.text
   const row = (title: string, value: string, ok: boolean, section: string) => (
     <box flexDirection="row" justifyContent="space-between" onMouseUp={() => open(section)}>
@@ -315,7 +325,9 @@ function Center(props: { ctx: Context; sessionID: string }) {
               )}
               {row(
                 "Aprendizaje",
-                s().learning ? `${s().learned} ${s().learned === 1 ? "nueva" : "nuevas"}` : "Pausado",
+                s().learning
+                  ? `${s().learned} ${s().learned === 1 ? "nueva" : "nuevas"}`
+                  : "Pausado",
                 s().learning,
                 "Configuración",
               )}
@@ -336,6 +348,8 @@ function Center(props: { ctx: Context; sessionID: string }) {
 export default Plugin.define({
   id: "local.intelligence",
   setup(ctx) {
+    const [revision, update] = createSignal(0)
+    const changed = () => update((previous) => previous + 1)
     ctx.keymap.layer(() => ({
       mode: "global",
       priority: 100,
@@ -346,13 +360,24 @@ export default Plugin.define({
           group: "Inteligencia",
           palette: true,
           slash: { name: "inteligencia" },
-          run: () => menu(ctx, (ctx.location ?? ctx.data.location.default()).directory),
+          run: () => {
+            const route = ctx.ui.router.current()
+            const location =
+              route.type === "session" ? ctx.data.session.get(route.sessionID)?.location : undefined
+            return menu(
+              ctx,
+              (location ?? ctx.location ?? ctx.data.location.default()).directory,
+              changed,
+            )
+          },
         },
       ],
     }))
     return ctx.ui.slot({
       append: "sidebar.content",
-      render: (input) => <Center ctx={ctx} sessionID={input.sessionID} />,
+      render: (input) => (
+        <Center ctx={ctx} sessionID={input.sessionID} revision={revision()} changed={changed} />
+      ),
     })
   },
 })

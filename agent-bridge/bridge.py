@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
 import yaml
@@ -21,7 +22,7 @@ HERMES = HOME / ".hermes"
 MEMFS = HOME / ".letta/lc-local-backend/memfs"
 SECRET = re.compile(
     r"(?i)-----BEGIN .*PRIVATE KEY|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{12,}"
-    r"|(?:password|contraseña|secret|token|api[_-]?key|authorization)\s*[:=]\s*\S+"
+    r"""|(?:password|contraseña|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*\S+"""
     r"|bearer\s+\S+|://[^/\s]+:[^/\s]+@|\beyJ[\w-]+\.[\w-]+\.[\w-]+"
 )
 
@@ -52,14 +53,62 @@ def run(args, cwd, text=None):
                HERMES_HOME=str(HERMES))
     out = subprocess.run(args, cwd=cwd, input=text or "", capture_output=True, text=True,
                          env=env, timeout=25)
+    if args[:2] == ["hermes", "send"]:
+        try:
+            reply = json.loads(out.stdout)
+        except json.JSONDecodeError:
+            raise ValueError("Hermes no confirmó el envío") from None
+        check(isinstance(reply, dict), "Respuesta de Hermes no válida")
+        check(not reply.get("skipped"), "Hermes omitió el envío")
+        check(not out.returncode and reply.get("success") and not reply.get("error"),
+              "Envío no confirmado. Revisa el canal y el destino predeterminado en Gateway.")
     check(not out.returncode, f"{args[0]}: operación fallida ({out.returncode})")
     return out.stdout.strip()
 
 
 def clean(text, limit):
-    check(isinstance(text, str) and 0 < len(text.strip()) <= limit and "\0" not in text)
+    check(isinstance(text, str) and 0 < len(text.strip()) <= limit
+          and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text))
     check(not SECRET.search(text), "Posible secreto: no se guardó ni se envió")
     return text.strip()
+
+
+def valid_name(name):
+    return isinstance(name, str) and re.fullmatch("[a-z0-9][a-z0-9-]{0,36}", name)
+
+
+def skill_body(doc):
+    return doc.partition("\n---\n")[2].strip() if doc.startswith("---\n") else doc.strip()
+
+
+@cache
+def model_ready():
+    return all((MODEL / name).is_file() and (MODEL / name).stat().st_size > 0
+               for name in ("tokenizer.json", "model_quantized.onnx"))
+
+
+@cache
+def disabled_skills():
+    config = HERMES / "config.yaml"
+    try:
+        data = yaml.safe_load(config.read_text()) if config.exists() else {}
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    if data is not None and not isinstance(data, dict):
+        return None
+    prefs = (data or {}).get("skills") or {}
+    if not isinstance(prefs, dict):
+        return None
+    platforms = prefs.get("platform_disabled") or {}
+    if not isinstance(platforms, dict):
+        return None
+    disabled = set()
+    for group in (prefs.get("disabled"), platforms.get("cli")):
+        if isinstance(group, str):
+            group = [group]
+        if isinstance(group, list):
+            disabled.update(str(item).strip() for item in group)
+    return disabled
 
 
 @cache
@@ -100,6 +149,7 @@ class Bridge:
         self.lock = (self.state / "lock").open("a")
         fcntl.flock(self.lock, fcntl.LOCK_EX)
         self.settings = self.state / "settings.json"
+        self.generation = self.state / "generation"
         self.cfg = {"recall": True, "learning": True, "remember": True, "semantic": True, "hidden": [],
                     **load(self.settings, {})}
         self.agent = self.state / "agent"
@@ -126,7 +176,7 @@ class Bridge:
 
     def file(self, kind, name):
         check(kind in ("memory", "skill"))
-        check(isinstance(name, str) and re.fullmatch("[a-z0-9][a-z0-9-]{0,36}", name))
+        check(valid_name(name))
         path = self.root / "opencode" / kind / (name + ".md")
         check(path.resolve() == path, "Enlace no permitido")
         return path
@@ -134,29 +184,41 @@ class Bridge:
     def docs(self, kind):
         if not self.root:
             return {}
-        return {p.stem: p.read_text().strip() for p in
-                (self.root / "opencode" / kind).glob("*.md")
-                if p == self.file(kind, p.stem) and p.stat().st_size <= 16384}
+        result = {}
+        for p in (self.root / "opencode" / kind).glob("*.md"):
+            if not valid_name(p.stem) or p.resolve() != p or not p.is_file():
+                continue
+            try:
+                if kind == "skill" and (disabled_skills() is None or
+                                        f"oc-{self.key}-{p.stem}" in disabled_skills()):
+                    continue
+                if p.stat().st_size <= (36000 if kind == "skill" else 16384):
+                    text = p.read_text().strip()
+                    if text and not SECRET.search(text):
+                        result[p.stem] = text
+            except (OSError, UnicodeError):
+                continue
+        return result
 
     def skills(self):
         result = {}
         base = HERMES / "skills"
         if not base.is_dir():
             return result
-        config = HERMES / "config.yaml"
-        prefs = (yaml.safe_load(config.read_text()) or {}).get("skills", {}) if config.exists() else {}
-        disabled = set(prefs.get("disabled") or []) | set((prefs.get("platform_disabled") or {}).get("cli") or [])
+        disabled = disabled_skills()
+        if disabled is None:
+            return result
         for path in sorted(base.rglob("SKILL.md")):
-            if path.resolve() != path or path.stat().st_size > 512000:
-                continue
             if "opencode" in path.relative_to(base).parts[:-1]:
                 continue
             try:
-                meta = yaml.safe_load(path.read_text().split("---", 2)[1])
+                if path.resolve() != path or path.stat().st_size > 512000:
+                    continue
+                meta = yaml.safe_load(path.read_text().split("\n---", 1)[0])
                 name = meta["name"]
-                if name not in disabled and "linux" in (meta.get("platforms") or ["linux"]):
+                if isinstance(name, str) and name not in disabled and "linux" in (meta.get("platforms") or ["linux"]):
                     result[name] = (str(meta["description"])[:180], path)
-            except (IndexError, KeyError, TypeError, yaml.YAMLError, UnicodeError):
+            except (OSError, KeyError, TypeError, yaml.YAMLError, UnicodeError):
                 continue
         return result
 
@@ -183,7 +245,7 @@ class Bridge:
                         del notes[k]
         tokens = words(query)
         scores = {k: len(tokens & words(k + " " + v)) / max(1, len(tokens)) for k, v in notes.items()}
-        if self.cfg["semantic"] and query and MODEL.is_dir():
+        if self.cfg["semantic"] and query and model_ready():
             try:
                 vectors = self.index(notes)
                 q = next(vectores([query]))
@@ -199,37 +261,48 @@ class Bridge:
             if recall and notes[k].casefold() in seen:
                 continue
             seen.add(notes[k].casefold())
-            results.append({"name": k, "text": notes[k], "score": round(scores[k], 3)})
+            row = {"name": k, "text": notes[k], "score": round(scores[k], 3)}
+            if not recall:
+                row["version"] = digest(notes[k])
+            results.append(row)
         return results[:3 if recall else 100]
 
-    def change(self, kind, name, text, revision=None):
-        check(kind in ("memory","skill"))
-        if text and not revision:
-            clean(text, 8000 if kind == "skill" else 1000)
+    def invalidate(self):
+        atomic(self.generation, str(time.time_ns()))
+
+    def change(self, kind, name, text, revision=None, expected=None):
+        check(kind in ("memory", "skill") and valid_name(name),
+              "Usa un nombre de 1 a 37 letras minúsculas, números o guiones")
+        if kind == "skill":
+            check(self.cfg["learning"] or text is None, "Aprendizaje desactivado")
+            ident = f"oc-{self.key}-{name}"
+            check(ident not in disabled_skills() and name not in disabled_skills(),
+                  "Habilidad desactivada en Hermes")
+            target = HERMES / "skills/opencode" / ident / "SKILL.md"
+            check(target.resolve() == target and (HERMES / "skills").is_dir())
+        if text is not None and not revision:
+            text = clean(text, 8000 if kind == "skill" else 1000)
+            if kind == "skill":
+                desc = text.splitlines()[0].lstrip("# ").strip()[:180]
+                check(desc and len(text.splitlines()) > 1, "Incluye descripción y pasos verificados")
+                text = f"---\nname: {ident}\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\n\n{text}"
         check(self.root or text, "No existe")
         self.ensure()
         path = self.file(kind, name)
         rel = str(path.relative_to(self.root))
         check(not self.git("status", "--porcelain", "--", rel), "Hay cambios pendientes en MemFS")
         old = path.read_text() if path.exists() else None
+        if expected is not None:
+            check(expected == (digest(old.strip()) if old is not None else ""),
+                  "Otra sesión modificó este elemento. Vuelve a abrirlo antes de editar.")
         if revision:
             check(re.fullmatch("[a-f0-9]{40}", revision))
-            text = self.git("show", revision + ":" + rel)
-        if text is not None:
-            text = clean(text, 8000 if kind == "skill" else 1000)
-        else:
+            text = clean(self.git("show", revision + ":" + rel), 9000 if kind == "skill" else 1000)
+        if text is None:
             check(old, "No existe")
         if kind == "skill":
-            check(self.cfg["learning"] or text is None, "Aprendizaje desactivado")
-            ident = f"oc-{self.key}-{name}"
-            target = HERMES / "skills/opencode" / ident / "SKILL.md"
-            check(target.resolve() == target and (HERMES / "skills").is_dir())
             check((target.read_text() if target.exists() else None) == old,
                   "Hermes tiene cambios externos: revisa la habilidad")
-            if text and not revision:
-                desc = text.splitlines()[0].lstrip("# ").strip()[:180]
-                check(desc and len(text.splitlines()) > 1, "Incluye descripción y pasos verificados")
-                text = f"---\nname: {ident}\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\n\n{text}"
         if text is not None:
             text += "\n"
         if text == old:
@@ -241,6 +314,7 @@ class Bridge:
             else:
                 atomic(p, content)
 
+        self.invalidate()
         try:
             write(path, text)
             if kind == "skill":
@@ -256,25 +330,32 @@ class Bridge:
         (self.state / "pending").touch()
         return {"name": name, "revision": self.git("rev-parse", "HEAD")}
 
-    def call(self, op, name="", text="", kind="memory", revision=""):
+    def call(self, op, name="", text="", kind="memory", revision="", expected=None):
         hidden = self.cfg["hidden"]
+        if op in ("skills", "view", "visibility") or kind == "skill":
+            check(disabled_skills() is not None, "Revisa la configuración de habilidades de Hermes")
         if op == "status":
             skills = self.skills()
             learned = self.docs("skill")
-            return dict(hermes=bool(shutil.which("hermes") and (HERMES / "skills").is_dir()),
+            return dict(hermes=bool(shutil.which("hermes") and (HERMES / "skills").is_dir()
+                                    and disabled_skills() is not None),
                         letta=bool(shutil.which("letta")), initialized=bool(self.root),
                         memory=len(self.docs("memory")), skills=len((set(skills) | set(learned)) - set(hidden)),
-                        learned=len(learned), model=(MODEL / "model_quantized.onnx").exists(), **self.cfg)
+                        learned=len(learned), model=model_ready(), **self.cfg)
         if op == "toggle":
             check(name in ("learning", "recall", "remember", "semantic"))
             self.cfg[name] = not self.cfg[name]
+            self.invalidate()
             atomic(self.settings, json.dumps(self.cfg))
             return self.cfg[name]
         if op == "idle":
             if (self.state / "pending").exists():
                 notes = self.docs("memory")
-                if self.cfg["semantic"]:
-                    self.index(notes)
+                if self.cfg["semantic"] and model_ready():
+                    try:
+                        self.index(notes)
+                    except Exception:
+                        pass  # Keep deduplication and lexical search available.
                 groups = {}
                 for key, note in notes.items():
                     groups.setdefault(digest(note.casefold()), []).append(key)
@@ -285,20 +366,22 @@ class Bridge:
             check(isinstance(text, str) and len(text) <= 1500)
             if op == "recall":
                 return dict(learning=self.cfg["learning"], remember=self.cfg["remember"],
+                            project=self.key, generation=self.generation.read_text() if self.generation.exists() else "",
                             notes=self.search(text, True))
             return self.search(text)
         if op == "skills":
             items = {k: desc for k, (desc, _) in self.skills().items()}
             learned = self.docs("skill")
             for key, doc in learned.items():
-                items[key] = doc.split("---", 2)[-1].strip().splitlines()[0]
-            return [{"name": k, "text": v, "hidden": k in hidden, "learned": k in learned} for k, v in items.items()
+                items[key] = skill_body(doc).partition("\n")[0][:180]
+            return [{"name": k, "text": v, "hidden": k in hidden, "learned": k in learned,
+                     **({"version": digest(learned[k])} if k in learned else {})} for k, v in items.items()
                     if not text or words(text) & words(k + " " + v)]
         if op == "view":
             check(name not in hidden, "Habilidad desactivada")
             doc = self.docs("skill").get(name)
             if doc:
-                return doc.split("---", 2)[-1].strip()
+                return skill_body(doc)
             check(name in (items := self.skills()), "No existe")
             return items[name][1].read_text()[:12000]
         if op == "visibility":
@@ -320,14 +403,21 @@ class Bridge:
             return result
         if op in ("save", "delete", "restore"):
             if op == "restore":
-                check(revision and any(line.startswith(revision+" ") for line in self.call("history")))
+                check(revision and any(line.startswith(revision+" ") and line.endswith(f" OpenCode: {kind}/{name}")
+                                       for line in self.call("history")))
+            elif op == "save":
+                check(isinstance(text, str))
             if kind == "skill":
                 check(name not in self.skills(), "Nombre reservado por Hermes")
             return self.change(kind, name, None if op == "delete" else text,
-                               revision if op == "restore" else None)
+                               revision if op == "restore" else None, expected)
         if op == "send":
             check(name in ("telegram", "whatsapp", "discord", "signal", "slack"))
-            run(["hermes", "send", "--to", name], self.state, clean(text, 2000))
+            text = clean(text, 2000)
+            check(not re.search(r"MEDIA:|\[\[(?:as_document|audio_as_voice)\]\]", text, re.I),
+                  "Solo se admite texto, sin directivas de adjuntos")
+            self.lock.close()  # A slow channel must not block recall or editing.
+            run(["hermes", "send", "--to", name, "--json"], self.state, text)
             return "Hermes completó el envío"
         raise ValueError("Acción desconocida")
 

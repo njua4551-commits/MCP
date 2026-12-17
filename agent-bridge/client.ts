@@ -1,8 +1,15 @@
 import { spawn } from "node:child_process"
+import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-export type Row = { name: string; text: string; hidden?: boolean }
+export type Row = {
+  name: string
+  text: string
+  hidden?: boolean
+  learned?: boolean
+  version?: string
+}
 export type Status = {
   hermes: boolean
   letta: boolean
@@ -16,10 +23,31 @@ export type Status = {
   semantic: boolean
   recall: boolean
 }
-export type Request = { op: string; name?: string; text?: string; kind?: string; revision?: string }
+export type Request = {
+  op: string
+  name?: string
+  text?: string
+  kind?: string
+  revision?: string
+  expected?: string
+}
 
-export function bridge<T>(directory: string, request: Request, signal?: AbortSignal, timeout = 32000) {
-  const base = join(homedir(), ".local/share/agent-bridge")
+const base = join(homedir(), ".local/share/agent-bridge")
+
+export async function current({ project, generation }: { project: string; generation: string }) {
+  try {
+    return (await readFile(join(base, "projects", project, "generation"), "utf8")) === generation
+  } catch (error) {
+    return generation === "" && (error as NodeJS.ErrnoException).code === "ENOENT"
+  }
+}
+
+export function bridge<T>(
+  directory: string,
+  request: Request,
+  signal?: AbortSignal,
+  timeout = 32000,
+) {
   return new Promise<T>((resolve, reject) => {
     const child = spawn(join(base, "venv/bin/python"), ["-I", join(base, "bridge.py")], {
       env: { HOME: homedir(), PATH: process.env.PATH, LANG: "C.UTF-8" },
