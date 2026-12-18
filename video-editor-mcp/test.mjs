@@ -19,6 +19,20 @@ test("MCP initialize/list responds and includes safe tools", async () => {
   const catalog = await client.listTools();
   const names = catalog.tools.map(t => t.name);
   assert.ok(names.includes("video_probe")); assert.ok(names.includes("video_render")); assert.ok(names.includes("video_export_mlt"));
+  for(const name of ["qc","captions","transcribe","project_build","timeline_render","proxy","stabilize","job_status","compare"]){
+    assert.ok(names.includes("video_"+name),name);
+  }
+  const renderArgs={input,output:join(root,"qc.mp4"),qc_profile:{width:320,height:180,fps:10}};
+  const plan=await client.callTool({name:"video_render",arguments:{...renderArgs,dry_run:true}});
+  assert.equal(JSON.parse(plan.content[0].text).status,"dry_run");
+  assert.equal(existsSync(renderArgs.output),false);
+  const rendered=await client.callTool({name:"video_render",arguments:renderArgs});
+  const verified=JSON.parse(rendered.content[0].text).qc;
+  assert.equal(verified.checks.faststart.pass,true);
+  assert.equal(verified.checks.decode.pass,true);
+  assert.equal(verified.checks.freeze_starts_s.pass,false);
+  const meta=await client.callTool({name:"video_probe",arguments:{input}});
+  assert.equal(JSON.parse(meta.content[0].text).metadata.streams[0].width,320);
   const response = await client.callTool({ name: "video_cut", arguments: { input, output, start: 0, duration: 1, reencode: true } });
   assert.equal(response.isError, false); assert.match(response.content[0].text, /"ok":true/);
   assert.ok((await import("node:fs")).existsSync(output));
@@ -69,6 +83,8 @@ test("managed revisions, atomic failure, snapshot, restore, scoped render", asyn
     {op:"delete",id:"b"},{op:"replace",id:"a",input,start:0,end:16}]});
   assert.equal(next.frames,16);
   const backup = join(root,"backup.mlt"), restored = join(root,"restored.mlt");
+  await call("snapshot",{...source,output:backup,dry_run:true});
+  assert.equal(existsSync(backup),false);
   await call("snapshot",{...source,output:backup});
   await call("snapshot",{...source,input:backup,output:restored});
   assert.deepEqual(await readFile(restored),original);

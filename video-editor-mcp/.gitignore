@@ -4,3 +4,5 @@ node_modules/
 *.srt
 *.txt
 *.mlt
+__pycache__/
+.pytest_cache/

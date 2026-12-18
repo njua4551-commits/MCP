@@ -7,6 +7,10 @@ import { spawn } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { current, scheduler } from "./jobs.mjs";
+import { quality } from "./quality.mjs";
+import { captions } from "./captions.mjs";
+import { timeline } from "./timeline.mjs";
 
 const ROOT = resolve(process.env.VIDEO_EDITOR_ROOT || join(homedir(), ".local/share/opencode/video-workspace"));
 const FFMPEG = process.env.VIDEO_EDITOR_FFMPEG || "ffmpeg";
@@ -40,19 +44,24 @@ function run(command, args, timeout = 120000, request) {
       args = args.flatMap(a => a === "-y" ? ["-n"] : a === "-i" ? ["-protocol_whitelist","file","-i"] : [a]);
       if (command === FFPROBE) args.unshift("-protocol_whitelist","file");
     }
-    const child = spawn(command, args, { detached:!!request && process.platform !== "win32", stdio: [request ? "pipe" : "ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, LANG: "C", LC_ALL: "C" } });
+    const job=current.getStore();
+    if(job?.reason)return resolvePromise({ok:false,stdout:"",stderr:job.reason});
+    if(job)timeout=(job.timeout+2)*1000;
+    const child = spawn(command, args, { detached:!!(request||job) && process.platform !== "win32", stdio: [request ? "pipe" : "ignore", "pipe", "pipe"], env: { PATH: process.env.PATH, LANG: "C", LC_ALL: "C", VIDEO_JOB_TIMEOUT:String(job?.timeout??300), OMP_NUM_THREADS:"2" } });
+    if(job)job.child=child;
     if (request) {
       child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify(request));
     }
     let stdout = "", stderr = "", done = false;
     const finish = (result) => { if (!done) { done = true; clearTimeout(timer); resolvePromise(result); } };
-    child.stdout.on("data", d => { stdout += d; if (stdout.length > 20000) stdout = stdout.slice(-20000); });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", d => { stdout += d; if (stdout.length > 524288) stdout = stdout.slice(-524288); });
     child.stderr.on("data", d => { stderr += d; if (stderr.length > 20000) stderr = stderr.slice(-20000); });
     child.on("error", e => finish({ ok: false, code: null, stdout, stderr: e.message }));
-    child.on("close", code => finish({ ok: code === 0, code, stdout, stderr }));
+    child.on("close", code => {if(job)delete job.child;finish({ ok: code === 0, code, stdout, stderr });});
     const timer = setTimeout(() => {
-      if (request && process.platform !== "win32" && child.pid) {
+      if ((request||job) && process.platform !== "win32" && child.pid) {
         try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
       } else child.kill("SIGKILL");
       finish({ ok: false, code: null, stdout, stderr: "Tiempo agotado." });
@@ -60,12 +69,68 @@ function run(command, args, timeout = 120000, request) {
   });
 }
 function result(r, output) { return r.ok ? text({ ok: true, ...output, stderr: r.stderr.slice(-2000) }) : text({ ok: false, code: r.code, error: r.stderr.slice(-4000) || r.stdout.slice(-2000) }, true); }
-const server = new McpServer({ name: "video-editor-mcp", version: "0.2.0" });
+const server = new McpServer({ name: "video-editor-mcp", version: "0.3.0" });
+const enqueue=scheduler(server,ROOT);
+function queued(name,spec,handler){
+  const render=name.endsWith("_render");
+  const schema={...spec.inputSchema};
+  if(render)schema.qc_profile=z.strictObject({width:z.number().int().positive(),height:z.number().int().positive(),
+    fps:z.number().positive().optional(),target_lufs:z.number().min(-60).max(-5).default(-16)}).optional();
+  const legacy=!schema.dry_run && !!schema.output;
+  if(legacy)schema.dry_run=z.boolean().default(false);
+  enqueue(name,{...spec,inputSchema:schema},async({qc_profile,...args})=>{
+    if(legacy){
+      if(args.dry_run){
+        for(const key of ["input","audio","subtitles","project"])if(args[key])safePath(args[key],true);
+        const dst=safePath(args.output);
+        if(existsSync(dst))throw Error("OUTPUT_EXISTS");
+        return text({ok:true,status:"dry_run",output:dst,scope:"paths_only"});
+      }
+      delete args.dry_run;
+    }
+    const result=await handler(args);
+    if(!render||result.isError||args.dry_run||!qc_profile)return result;
+    const file=safePath(args.output,true);
+    const check=await run("python3",["-I",fileURLToPath(new URL("./qc.py",import.meta.url))],120000,
+      {root:ROOT,args:{input:file,...qc_profile},ffmpeg:FFMPEG,ffprobe:FFPROBE});
+    const data=JSON.parse(result.content[0].text);
+    try{data.qc=JSON.parse(check.stdout);}catch{data.qc={ok:false,error:"QC_INCOMPLETE"};}
+    return text(data,!check.ok);
+  });
+}
 const projectScript = fileURLToPath(new URL("./project.py", import.meta.url));
 const frame = z.number().int().min(0).max(100000000);
 const id = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/);
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 const pathArg = z.string().min(1).max(2048);
+const qc = {video_qc:{
+  description:"Verifica MP4 completo, perfil, faststart, negros, congelados, LUFS y pico. No aprueba publicación.",
+  readOnly:true,inputSchema:{input:pathArg,width:z.number().int().positive().default(1080),height:z.number().int().positive().default(1920),
+    fps:z.number().positive().max(240).optional(),target_lufs:z.number().min(-60).max(-5).default(-16),
+    lufs_tolerance:z.number().min(0).max(5).default(1)}
+}};
+const stabilize = {video_stabilize:{
+  description:"Estabiliza un MP4 en dos pasadas con vidstab. Revisá recorte y movimiento.",
+  readOnly:false,inputSchema:{input:pathArg,output:pathArg,smoothing:z.number().int().min(1).max(60).default(10),dry_run:z.boolean().default(true)}
+}};
+for(const [module,tools] of Object.entries({quality,captions,timeline,qc,stabilize})){
+  for(const [tool,spec] of Object.entries(tools)){
+    const script=fileURLToPath(new URL(`./${module}.py`,import.meta.url));
+    const schema=spec.inputSchema.shape??spec.inputSchema;
+    const register=tool==="video_probe"?server.registerTool.bind(server):queued;
+    register(tool,{description:spec.description,inputSchema:schema,
+      annotations:{readOnlyHint:spec.readOnly,destructiveHint:false,openWorldHint:false}},async args=>{
+      const req={root:ROOT,tool,args,ffmpeg:FFMPEG,ffprobe:FFPROBE,whisper:WHISPER,model:MODEL,
+        mlt_prefix:process.env.VIDEO_EDITOR_MLT_PREFIX||join(homedir(),".local/opt/ea-mlt-26.12/usr")};
+      const r=await run("python3",["-I",script],120000,req);
+      let data;
+      try{data=JSON.parse(r.stdout);}catch{
+        data={ok:false,error:r.stderr.slice(-400)||"Respuesta incompleta. Revisá el límite de tiempo y las dependencias."};
+      }
+      return text({schema_version:1,...data},!r.ok||data.ok===false);
+    });
+  }
+}
 const edit = z.discriminatedUnion("op", [
   z.strictObject({op:z.literal("insert"),id,input:pathArg,at:frame,start:frame,end:frame}),
   z.strictObject({op:z.literal("replace"),id,input:pathArg,start:frame,end:frame}),
@@ -93,11 +158,11 @@ server.registerTool("video_project_patch", {
     edits:z.array(edit).min(1).max(64),dry_run:z.boolean().default(true)},
   annotations:{destructiveHint:false},
 }, args => project({...args,action:"patch"}));
-server.registerTool("video_project_snapshot", {
+queued("video_project_snapshot", {
   description:"Copia exacta o restauración de una versión MLT/Kdenlive en la misma carpeta, sin sobrescribir ni duplicar medios.",
   inputSchema:{input:pathArg,expected_revision:revision,output:pathArg},annotations:{destructiveHint:false},
 }, args => project({...args,action:"snapshot"}));
-server.registerTool("video_project_render", {
+queued("video_project_render", {
   description:"Render MP4 de MLT gestionado con melt; tramo de montaje [start,end) en cuadros o pieza completa. Verifica cantidad de cuadros.",
   inputSchema:{input:pathArg,expected_revision:revision,output:pathArg,start:frame.default(0),end:frame.optional()},
   annotations:{destructiveHint:false},
@@ -108,36 +173,33 @@ server.registerTool("video_workspace", {
   annotations: { readOnlyHint: true },
 }, async () => text({ root: ROOT, ffmpeg: FFMPEG, ffprobe: FFPROBE, whisper: WHISPER, whisper_model: MODEL, whisper_available: existsSync(WHISPER) && existsSync(MODEL) }));
 
-server.registerTool("video_probe", {
-  description: "Lee metadatos de un vídeo/audio dentro de la raíz autorizada.",
-  inputSchema: { input: z.string().min(1) },
-  annotations: { readOnlyHint: true },
-}, async ({ input }) => {
-  const file = safePath(input, true);
-  const r = await run(FFPROBE, ["-v", "error", "-show_format", "-show_streams", "-of", "json", file]);
-  return result(r, { input: file, metadata: r.ok ? JSON.parse(r.stdout) : undefined });
-});
-
-server.registerTool("video_cut", {
+queued("video_cut", {
   description: "Corta un segmento sin recodificar cuando es posible; crea una salida nueva y nunca sobrescribe.",
   inputSchema: { input: z.string(), output: z.string(), start: z.number().min(0), duration: z.number().positive(), reencode: z.boolean().default(false) },
 }, async ({ input, output, start, duration, reencode }) => {
-  const src = safePath(input, true), dst = outputPath(output, extname(output).toLowerCase() || ".mp4");
+  if(![".mp4",".mov",".mkv",".webm",".wav",".mp3",".m4a"].includes(extname(output).toLowerCase()))throw Error("OUTPUT_FORMAT");
+  const src = safePath(input, true), dst = outputPath(output, extname(output).toLowerCase());
   const args = ["-hide_banner", "-y", "-ss", String(start), "-i", src, "-t", String(duration), ...(reencode ? ["-c:v", "libx264", "-c:a", "aac"] : ["-c", "copy"]), dst];
   return result(await run(FFMPEG, args), { input: src, output: dst, start, duration, reencode });
 });
 
-server.registerTool("video_render", {
+queued("video_render", {
   description: "Renderiza una edición reproducible con filtros permitidos: escala y fps.",
   inputSchema: { input: z.string(), output: z.string(), width: z.number().int().min(160).max(7680).optional(), height: z.number().int().min(90).max(4320).optional(), fps: z.number().min(1).max(120).optional(), crf: z.number().int().min(0).max(51).default(20) },
 }, async ({ input, output, width, height, fps, crf }) => {
   const src = safePath(input, true), dst = outputPath(output, ".mp4");
   const filters = [width && height ? `scale=${width}:${height}` : "", fps ? `fps=${fps}` : ""].filter(Boolean);
-  const args = ["-hide_banner", "-y", "-i", src, "-c:v", "libx264", "-preset", "medium", "-crf", String(crf), "-c:a", "aac", ...(filters.length ? ["-vf", filters.join(",")] : []), dst];
-  return result(await run(FFMPEG, args), { input: src, output: dst, filters, crf });
+  if(!!width!==!!height)throw Error("WIDTH_AND_HEIGHT_REQUIRED");
+  const dir=mkdtempSync(join(dirname(dst),".render-")), tmp=join(dir,"master.mp4");
+  try{
+    const args = ["-hide_banner", "-y", "-i", src, "-c:v", "libx264", "-threads","3","-preset", "medium", "-crf", String(crf), "-pix_fmt","yuv420p","-c:a", "aac","-ar","48000","-movflags","+faststart", ...(filters.length ? ["-vf", filters.join(",")] : []), tmp];
+    const r=await run(FFMPEG,args);
+    if(r.ok)linkSync(tmp,dst);
+    return result(r, { input: src, output: dst, filters, crf });
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-server.registerTool("video_audio", {
+queued("video_audio", {
   description: "Reemplaza o mezcla audio desde otro archivo dentro de la raíz autorizada.",
   inputSchema: { input: z.string(), audio: z.string(), output: z.string(), mix: z.boolean().default(false) },
 }, async ({ input, audio, output, mix }) => {
@@ -146,7 +208,7 @@ server.registerTool("video_audio", {
   return result(await run(FFMPEG, args), { input: src, audio: track, output: dst, mix });
 });
 
-server.registerTool("video_subtitles", {
+queued("video_subtitles", {
   description: "Quema subtítulos SRT dentro de la raíz autorizada en una salida MP4.",
   inputSchema: { input: z.string(), subtitles: z.string(), output: z.string() },
 }, async ({ input, subtitles, output }) => {
@@ -156,7 +218,7 @@ server.registerTool("video_subtitles", {
   return result(await run(FFMPEG, ["-hide_banner", "-y", "-i", src, "-vf", `subtitles='${escaped}'`, "-c:v", "libx264", "-c:a", "copy", dst]), { input: src, subtitles: srt, output: dst });
 });
 
-server.registerTool("video_preview", {
+queued("video_preview", {
   description: "Genera una vista previa pequeña y ligera en MP4.",
   inputSchema: { input: z.string(), output: z.string(), seconds: z.number().positive().max(120).default(15) },
 }, async ({ input, output, seconds }) => {
@@ -164,24 +226,7 @@ server.registerTool("video_preview", {
   return result(await run(FFMPEG, ["-hide_banner", "-y", "-i", src, "-t", String(seconds), "-vf", "scale=-2:360", "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-c:a", "aac", dst]), { input: src, output: dst, seconds });
 });
 
-server.registerTool("video_transcribe", {
-  description: "Transcribe localmente con whisper-cli si está instalado; genera texto nuevo.",
-  inputSchema: { input: z.string(), output: z.string() },
-}, async ({ input, output }) => {
-  const src = safePath(input, true), dst = outputPath(output, ".txt");
-  if (!existsSync(WHISPER) || !existsSync(MODEL)) return text({ ok: false, error: "Whisper local o su modelo no está disponible.", whisper: WHISPER, model: MODEL }, true);
-  const dir = mkdtempSync(join(dirname(dst), ".whisper-"));
-  const wav = join(dir, "audio.wav");
-  try {
-  const audio = await run(FFMPEG, ["-hide_banner", "-y", "-i", src, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
-  if (!audio.ok) return result(audio, { input: src });
-  const tr = await run(WHISPER, ["-m", MODEL, "-f", wav, "-l", "auto", "--no-timestamps", "-otxt", "-of", join(dir,"result")], 600000);
-  if (tr.ok) linkSync(join(dir,"result.txt"),dst);
-  return result(tr, { input: src, output: dst });
-  } finally { rmSync(dir,{recursive:true,force:true}); }
-});
-
-server.registerTool("video_export_mlt", {
+queued("video_export_mlt", {
   description: "Exporta un proyecto MLT XML editable por Kdenlive, con clips locales dentro de la raíz.",
   inputSchema: { input: z.string(), output: z.string(), title: z.string().max(120).default("Video edit") },
 }, async ({ input, output, title }) => {

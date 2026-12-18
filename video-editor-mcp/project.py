@@ -160,8 +160,9 @@ def render(xml, path, start, end, profile):
     project.write_bytes(xml)
     cmd = [melt, "-silent", str(project), f"in={start}", f"out={end-1}", "-consumer",
            f"avformat:{path}", "vcodec=libx264", "acodec=aac", "pix_fmt=yuv420p",
-           "crf=19", "threads=2", "real_time=-1", "terminate_on_pause=1"]
-    result = subprocess.run(cmd, env=env, capture_output=True, timeout=150)
+           "crf=19", "threads=2", "real_time=-1", "terminate_on_pause=1",
+           "frequency=48000", "movflags=+faststart"]
+    result = subprocess.run(cmd, env=env, capture_output=True, timeout=int(os.environ.get("VIDEO_JOB_TIMEOUT","1200")))
     require(result.returncode == 0 and path.is_file(), "RENDER")
     require(probe(path, True) == (profile, end-start), "RENDER_PROFILE_OR_LENGTH")
 
