@@ -18,6 +18,7 @@ test("MCP initialize/list responds and includes safe tools", async () => {
   await client.connect(transport);
   const catalog = await client.listTools();
   const names = catalog.tools.map(t => t.name);
+  assert.ok(names.includes("video_review_av"));
   assert.ok(names.includes("video_probe")); assert.ok(names.includes("video_render")); assert.ok(names.includes("video_export_mlt"));
   for(const name of ["qc","captions","transcribe","project_build","timeline_render","proxy","stabilize","job_status","compare"]){
     assert.ok(names.includes("video_"+name),name);

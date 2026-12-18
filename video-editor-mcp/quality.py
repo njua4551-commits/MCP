@@ -25,7 +25,7 @@ def root_path(root):
     r = Path(root).expanduser().resolve()
     if not r.is_dir() or r.is_symlink(): fail("ROOT")
     return r
-def local(root, value, exists=True, output=False):
+def local(root, value, exists=True, output=False, *, formats=MEDIA):
     if not isinstance(value, str) or len(value) > 2048 or not os.path.isabs(value): fail("PATH")
     p = Path(value)
     try: q = p.resolve(strict=False)
@@ -40,7 +40,7 @@ def local(root, value, exists=True, output=False):
         cur = cur.parent
     if exists and (not q.is_file() or q.is_symlink()): fail("MISSING_MEDIA")
     if output and q.exists(): fail("OUTPUT_EXISTS")
-    if q.suffix.lower() not in MEDIA and exists: fail("MEDIA_FORMAT")
+    if q.suffix.lower() not in formats and exists: fail("MEDIA_FORMAT")
     return q
 def out(root, value, suffix=None, tool=None):
     p = local(root, value, False, True)
@@ -124,7 +124,77 @@ def parse_events(stderr, kind):
         ends=[float(x) for x in re.findall(r"silence_end:\s*([0-9.]+)",stderr)]
         return [{"start":a,"end":b,"duration":round(b-a,3)} for a,b in zip(starts,ends) if b>=a]
     return [{"time":float(x)} for x in re.findall(r"pts_time:([0-9.]+)",stderr)]
+def review_av(root, args):
+    media = local(root, args["input"])
+    report = local(root, args["report"], formats={".json"})
+    if report.suffix != ".json" or report.stat().st_size > 32*1024*1024:
+        fail("REPORT_SIZE_OR_TYPE")
+    if media.suffix.lower() not in MEDIA:
+        fail("MEDIA_TYPE")
+
+    def number(x):
+        if type(x) not in (float, int) or not math.isfinite(x):
+            fail("REPORT_NUMBER")
+        return x
+
+    data = json.loads(report.read_bytes())
+    digest = sha256(media)
+    if data.get("local") is not True or data.get("archivo") != digest:
+        fail("REPORT_MISMATCH")
+    v, a = data["video"], data["audio"]
+    lo, hi = number(v["inicio"]), number(v["fin"])
+    start, end = number(args.get("start", lo)), number(args.get("end", hi))
+    if not 0 <= lo <= start < end <= hi:
+        fail("INTERVAL")
+    def inside(t):
+        return start <= number(t) < end
+    frames = [number(row[0]) for row in v["cuadros"] if inside(row[0])]
+    if not frames or len(v["cuadros"]) != v["n"] or frames != sorted(frames):
+        fail("REPORT_FRAMES")
+    rms = [(number(t),number(db)) for t,db in a["rms"] if inside(t)]
+    if not rms:
+        fail("NO_AUDIO_COVERAGE")
+    marks = args.get("marks") or []
+    if len(marks)>24 or not all(inside(t) for t in marks):
+        fail("MARK_RANGE")
+    flashes = [t for t,_ in v["visuales"] if inside(t)]
+    sounds = sorted(number(t) for t,_ in a["ataques"])
+    def sample(rows, n):
+        if len(rows)<=n:
+            return rows
+        return [rows[round(i*(len(rows)-1)/(n-1))] for i in range(n)]
+    events = marks or sample(flashes, 12)
+    pairs = []
+    for t in events:
+        near = sorted((s for s in sounds if abs(s-t)<=.45), key=lambda s:abs(s-t))
+        pairs.append(dict(time=t, delta_ms=round((near[0]-t)*1000,2) if near else None,
+                          candidates=len(near), attacks=near[:3]))
+    times = sorted(set(events + ([] if marks else sample(frames, 8))))
+    tiles = []
+    for t in times:
+        frame = min(frames,key=lambda x:abs(t-x))
+        stamp, db = min(rms,key=lambda x:abs(frame-x[0]))
+        tiles.append(dict(request=t, frame=frame, rms_time=stamp, rms_dbfs=db))
+    alerts = []
+    for row in v["alertas"]:
+        kind, t = row[:2]
+        if kind not in ("brusco","salto_luz","fijo","repetido"):
+            continue
+        if inside(t) or (kind in ("fijo","repetido") and t<start and len(row)>2 and number(row[2])>start):
+            alerts.append([kind,t,*[number(x) for x in row[2:3]]])
+    quiet = [[max(start,x),min(end,y)] for x,y in a["silencios"] if number(x)<end and number(y)>start]
+    cuts = [x for x,_ in v["escenas"] if inside(x)]
+    return dict(source_sha256=digest, interval=[start,end], frames=len(frames),
+                report_audio={k:float(a[k]) if str(a.get(k)) not in ("None","-inf","inf") and
+                              math.isfinite(float(a[k])) else None for k in ("lufs","tp")},
+                rms_range=[min(d for _,d in rms),max(d for _,d in rms)],
+                alerts=alerts[:50], alert_count=len(alerts), silence=quiet[:50],
+                scene_starts=cuts[:50], flash_count=len(flashes), pairs=pairs,
+                times=[max(0,math.floor(r["frame"]*1e6)/1e6) for r in tiles], tiles=tiles,
+                interpretation="Nearest attack minus visual event; hypotheses only, not a sync verdict.")
+
 def run_tool(root, tool, a, ffmpeg, ffprobe):
+    if tool=="video_review_av": return review_av(root,a)
     src=a.get("input",a.get("path"))
     if tool=="video_probe": return probe(root,src,ffprobe,True)
     if tool in ("video_loudness","loudness"):

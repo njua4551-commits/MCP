@@ -4,6 +4,11 @@ const path = z.string().min(1).max(2048);
 const output = path;
 const common = { input: path };
 export const quality = {
+  video_review_av: {
+    description:"Cruza un informe temporal local con su vídeo por SHA256. Propone tiempos para video_frames y desfases candidatos, sin certificar sincronía.",
+    inputSchema:{...common,report:path,start:z.number().nonnegative().optional(),end:z.number().positive().optional(),
+      marks:z.array(z.number().nonnegative()).max(24).optional()},readOnly:true
+  },
   video_probe: { description:"Metadatos ampliados y compatibles de un medio local; informa VFR, orientación y color.", inputSchema: common, readOnly:true },
   video_loudness: { description:"Mide LUFS/pico con loudnorm y opcionalmente crea una normalización nueva.", inputSchema:{...common,output:output.optional(),target:z.number().min(-60).max(-5).optional(),dry_run:z.boolean().default(true)}, readOnly:false },
   video_frames: { description:"Extrae una hoja de contactos real en tiempos o intervalo.", inputSchema:{...common,output,times:z.array(z.number().min(0)).max(100).optional(),interval:z.union([z.tuple([z.number().min(0),z.number().min(0)]),z.tuple([z.number().min(0),z.number().min(0),z.number().positive()]),z.object({start:z.number().min(0),end:z.number().min(0),step:z.number().positive().optional()})]).optional(),dry_run:z.boolean().default(true)}, readOnly:false },

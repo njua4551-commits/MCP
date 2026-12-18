@@ -1,5 +1,17 @@
 # Calidad multimedia
 
+## Revisión sincronizada (0.4.0)
+
+`video_review_av` es de lectura. Recibe `input` y `report` absolutos dentro de la raíz, `start`/`end` opcionales en segundos [inicio, fin) y hasta 24 `marks`. Requiere un informe local de confianza en JSON de hasta 32 MiB. Ejemplo mínimo de esquema (reemplazar el hash):
+
+```json
+{"local":true,"archivo":"SHA256","video":{"inicio":0,"fin":1,"n":1,"cuadros":[[0]],"escenas":[[0,1]],"alertas":[],"visuales":[[0,1]]},"audio":{"ataques":[[0.12,1]],"rms":[[0,-25]],"silencios":[],"lufs":-16,"tp":-2}}
+```
+
+`cuadros` comienza con PTS en segundos, `visuales` y `ataques` son pares tiempo/fuerza. `alertas` usa tipo, tiempo y opcionalmente fin o valor. Solo usar con tiempos relativos al inicio de reproducción. La huella vincula el medio; el informe debe provenir de un analizador fiable. `report_audio` es global al informe; el rango RMS es del intervalo. `pairs` indica ataque más próximo menos instante visual en ms (ventana ±450 ms, incluso fuera del tramo); varios candidatos son ambiguos. Sin marcas se muestrean hasta 12 eventos y 8 imágenes de contexto. Sin coincidencia devuelve `null`. No certifica sincronía ni calidad perceptiva.
+
+`node review.mjs clip.mp4 informe.json carpeta-nueva 1.2 2.5` inicia un cliente MCP local con raíz temporal propia, usa `video_review_av` y `video_frames` y retira las copias. `review.json` enlaza cada celda de `frames.png` con tiempo solicitado, cuadro estimado y RMS cercano, por filas de hasta cuatro. La búsqueda de FFmpeg puede variar con VFR o marcas no normalizadas; confirmar los casos dudosos con PTS y decodificación lineal. No sobrescribe la carpeta.
+
 `quality.py` es un proceso de una sola ejecución:
 
 ```sh

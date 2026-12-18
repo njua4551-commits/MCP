@@ -69,7 +69,7 @@ function run(command, args, timeout = 120000, request) {
   });
 }
 function result(r, output) { return r.ok ? text({ ok: true, ...output, stderr: r.stderr.slice(-2000) }) : text({ ok: false, code: r.code, error: r.stderr.slice(-4000) || r.stdout.slice(-2000) }, true); }
-const server = new McpServer({ name: "video-editor-mcp", version: "0.3.1" });
+const server = new McpServer({ name: "video-editor-mcp", version: "0.4.0" });
 const expectedMedia = {
   expected_frames:z.number().int().positive().optional().describe("Cuadros decodificados esperados en la salida."),
   expected_channels:z.number().int().min(1).max(32).optional().describe("Canales esperados en el primer audio.")
