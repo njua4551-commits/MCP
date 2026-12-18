@@ -69,12 +69,16 @@ function run(command, args, timeout = 120000, request) {
   });
 }
 function result(r, output) { return r.ok ? text({ ok: true, ...output, stderr: r.stderr.slice(-2000) }) : text({ ok: false, code: r.code, error: r.stderr.slice(-4000) || r.stdout.slice(-2000) }, true); }
-const server = new McpServer({ name: "video-editor-mcp", version: "0.3.0" });
+const server = new McpServer({ name: "video-editor-mcp", version: "0.3.1" });
+const expectedMedia = {
+  expected_frames:z.number().int().positive().optional().describe("Cuadros decodificados esperados en la salida."),
+  expected_channels:z.number().int().min(1).max(32).optional().describe("Canales esperados en el primer audio.")
+};
 const enqueue=scheduler(server,ROOT);
 function queued(name,spec,handler){
   const render=name.endsWith("_render");
   const schema={...spec.inputSchema};
-  if(render)schema.qc_profile=z.strictObject({width:z.number().int().positive(),height:z.number().int().positive(),
+  if(render)schema.qc_profile=z.strictObject({...expectedMedia,width:z.number().int().positive(),height:z.number().int().positive(),
     fps:z.number().positive().optional(),target_lufs:z.number().min(-60).max(-5).default(-16)}).optional();
   const legacy=!schema.dry_run && !!schema.output;
   if(legacy)schema.dry_run=z.boolean().default(false);
@@ -104,10 +108,10 @@ const id = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/);
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 const pathArg = z.string().min(1).max(2048);
 const qc = {video_qc:{
-  description:"Verifica MP4 completo, perfil, faststart, negros, congelados, LUFS y pico. No aprueba publicación.",
+  description:"MP4 con ruta absoluta local: perfil, cuadros y canales opcionales, faststart, negros, congelados, LUFS y pico. No aprueba publicación.",
   readOnly:true,inputSchema:{input:pathArg,width:z.number().int().positive().default(1080),height:z.number().int().positive().default(1920),
     fps:z.number().positive().max(240).optional(),target_lufs:z.number().min(-60).max(-5).default(-16),
-    lufs_tolerance:z.number().min(0).max(5).default(1)}
+    ...expectedMedia,lufs_tolerance:z.number().min(0).max(5).default(1)}
 }};
 const stabilize = {video_stabilize:{
   description:"Estabiliza un MP4 en dos pasadas con vidstab. Revisá recorte y movimiento.",

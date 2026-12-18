@@ -34,7 +34,7 @@ def inspect(req):
         raise ValueError("LOCAL_MP4_REQUIRED")
     flags = ["-protocol_whitelist", "file", "-format_whitelist", "mov"]
     meta = subprocess.run([req["ffprobe"], "-v", "error", *flags, "-show_entries",
-                           "stream=codec_type,codec_name,width,height,sample_aspect_ratio,pix_fmt,avg_frame_rate,sample_rate,duration",
+                           "stream=codec_type,codec_name,width,height,sample_aspect_ratio,pix_fmt,avg_frame_rate,sample_rate,channels,duration",
                            "-of", "json", str(src)], capture_output=True, timeout=45, check=True)
     streams = json.loads(meta.stdout)["streams"]
     v, audio = [next((s for s in streams if s["codec_type"] == kind), {}) for kind in ("video", "audio")]
@@ -45,7 +45,9 @@ def inspect(req):
     target = a.get("target_lufs", -16)
     if audio:
         cmd += ["-map", "0:a:0", "-af", f"loudnorm=I={target}:TP=-1.5:LRA=11:print_format=json"]
-    result = subprocess.run(cmd + ["-f", "null", "-"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    if v and "expected_frames" in a:
+        cmd += ["-fps_mode","passthrough","-progress","pipe:1","-stats_period","30"]
+    result = subprocess.run(cmd + ["-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=int(os.environ.get("VIDEO_JOB_TIMEOUT", "1200")))
     log = result.stderr.decode(errors="replace")
     blobs = re.findall(r'\{\s*"input_i"[^{}]*\}', log)
@@ -65,6 +67,11 @@ def inspect(req):
         fps = v.get("avg_frame_rate", "0/1")
         check("fps", fps, a["fps"], fps != "0/0" and abs(float(Fraction(fps))-a["fps"]) < .001)
     check("audio_codec", audio.get("codec_name"), "aac")
+    if "expected_channels" in a:
+        check("channels",audio.get("channels"),a["expected_channels"])
+    if "expected_frames" in a:
+        counts = re.findall(rb"^frame=\s*(\d+)",result.stdout,re.M)
+        check("frames",int(counts[-1]) if counts and b"progress=end" in result.stdout else None,a["expected_frames"])
     check("sample_rate_hz", audio.get("sample_rate"), "48000")
     check("faststart", faststart(src), True)
     check("decode", result.returncode, 0)

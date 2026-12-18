@@ -6,6 +6,8 @@ Medios: `video_workspace`, `video_probe`, `video_cut`, `video_render`, `video_au
 
 ## Cola y calidad (0.3)
 
+Desde 0.3.1 `video_qc` y `qc_profile` admiten `expected_frames` y `expected_channels` opcionales. Ejemplo: `{"width":1920,"height":1080,"fps":30,"expected_frames":1920,"expected_channels":2}`. Usá una ruta absoluta dentro de la raíz. El conteo se realiza durante la decodificación completa sin duplicar cuadros. Se comprueba el primer audio. Revisá `pass` y cada valor incluso si `ok` es verdadero.
+
 Node 22+, Python 3.10+, FFmpeg y ffprobe. En Linux se necesita `flock`. `npm ci`, `npm test` y `python3 -m pytest -q` desde esta carpeta. Usar medios locales de confianza; la raíz no sustituye a un sandbox.
 
 `background:true` devuelve `job_id` en operaciones largas. Sin él se espera el resultado. `video_job_status`, `video_job_cancel` y `video_job_list` administran los últimos 64 trabajos de la conexión. Cerrar la conexión cancela el trabajo pendiente. No se ejecuta un servicio permanente. En Linux las conexiones con la misma raíz comparten exclusión; cada conexión ordena sus pendientes por render, transcripción, proxy y resto. No coordina programas externos. Con `estimate_s` el progreso es una estimación de tiempo. `timeout_s` por trabajo: 1200 por defecto, hasta 7200. `reserve_mb` mínimo libre para render, transcripción o proxy en segundo plano: 1024 por defecto. Si el equipo informa fuentes de alimentación desconectadas se rechazan esas tareas. Revisar batería, temperatura y espacio antes de iniciar.

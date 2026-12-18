@@ -18,6 +18,14 @@ def test_good_bad_and_freeze(tmp_path):
         print(name, checks["resolution"]["value"],checks["integrated_lufs"]["value"],data["pass"])
         assert data["pass"] == (name=="good"),checks
         assert checks["faststart"]["pass"] == fast
+        if name=="good":
+            args=dict(input=str(path),fps=24,expected_frames=49,expected_channels=2)
+            mismatch=inspect(dict(root=str(tmp_path),ffprobe="ffprobe",ffmpeg="ffmpeg",args=args))
+            assert not mismatch["pass"]
+            assert mismatch["checks"]["frames"]==dict(value=48,expected=49,**{"pass":False})
+            assert mismatch["checks"]["channels"]["value"]==1
+            args.update(expected_frames=48,expected_channels=1)
+            assert inspect(dict(root=str(tmp_path),ffprobe="ffprobe",ffmpeg="ffmpeg",args=args))["pass"]
         if name=="bad":
             assert not checks["resolution"]["pass"] and not checks["integrated_lufs"]["pass"]
         if name=="black":
