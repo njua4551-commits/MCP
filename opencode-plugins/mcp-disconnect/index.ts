@@ -5,7 +5,7 @@ export default {
   async setup(ctx) {
     await ctx.mcp.transform((servers) => {
       for (const [name, config] of servers.list()) {
-        if (!config.disabled) {
+        if (name !== "percepcion" && !config.disabled) {
           servers.update(name, (entry) => {
             entry.disabled = true
           })

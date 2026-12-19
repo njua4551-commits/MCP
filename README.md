@@ -20,6 +20,8 @@ ya contiene las seis entradas del kit, desactivadas. Tras instalar los requisito
 activa la que necesites en `/mcps`. En la terminal de OpenCode cada chat nuevo
 empieza con los MCP apagados. El complemento guarda los nombres de los MCP
 activos por sesión y restaura la selección al volver al chat, incluso tras reiniciar.
+El servidor opcional `percepcion` conserva el estado definido en la configuración
+y los cambios manuales; cambiar de chat no lo desconecta.
 Si abres varios chats en el mismo directorio, comparten las conexiones: se aplica
 la selección del chat en primer plano. Para otros proyectos usa la configuración
 generada con rutas absolutas. [Claude, Codex, Cursor, VS Code y otros clientes](mcp-portatil/README.md#conectar-un-cliente) · [Conectar desde otro equipo por HTTP](mcp-portatil/README.md#clientes-http-y-otro-equipo).

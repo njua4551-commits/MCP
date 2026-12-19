@@ -44,6 +44,8 @@ export default {
       const { data: servers } = await client.mcp.list({ location })
       const changes = []
       for (const { name: server, status } of servers) {
+        // La configuración global y el interruptor manual controlan este servidor.
+        if (server === "percepcion") continue
         const input = { location, server }
         if (!names.includes(server)) {
           if (status.status !== "disabled") changes.push(mcp.disconnect(input))
@@ -103,7 +105,7 @@ export default {
         const names = selection(view)
         const next = new Set(names)
         for (const { name, status } of servers) {
-          if (!changed.has(name)) continue
+          if (name === "percepcion" || !changed.has(name)) continue
           if (status.status === "connected") next.add(name)
           if (status.status === "disabled") next.delete(name)
         }
