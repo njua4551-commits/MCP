@@ -92,6 +92,39 @@ def scoped_id(scope, alias):
     return scope + "-" + alias
 
 
+def virtual_audio():
+    """Use a shared null sink without changing the user's default device."""
+    import fcntl
+
+    def pactl(*args):
+        return subprocess.check_output(["pactl", *args], stderr=subprocess.DEVNULL,
+                                       text=True, timeout=3)
+
+    def sinks():
+        return {s["name"]: s for s in json.loads(pactl("-f", "json", "list", "sinks"))}
+
+    name = "linux_virtual"
+    try:
+        # Multiple MCP connections can start at once.
+        with (Path(os.environ["XDG_RUNTIME_DIR"]) / "mcp-virtual-audio.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            devices = sinks()
+            if name not in devices and set(devices) - {"auto_null"}:
+                pactl("load-module", "module-null-sink", f"sink_name={name}",
+                      "sink_properties=device.description=Linux-Virtual priority.session=1")
+                devices = sinks()
+            device = devices.get(name, {})
+            if (device.get("properties", {}).get("factory.name") == "support.null-audio-sink"
+                    or device.get("driver") == "module-null-sink.c"):
+                return {"PULSE_SINK": name,
+                        "PIPEWIRE_PROPS": f"{{ target.object = {name} node.dont-fallback = true }}"}
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+        pass
+    # Without a verified sink, leave GUI apps usable but deny normal audio connections.
+    return {"PULSE_SERVER": "unix:/dev/null", "PIPEWIRE_REMOTE": "/dev/null",
+            "PULSE_SINK": "linux_virtual_unavailable"}
+
+
 def adapt_call(params, scope):
     name = params["name"]
     if not name.startswith("workspace_") or name.removeprefix("workspace_") not in TOOLS:
@@ -106,11 +139,28 @@ def adapt_call(params, scope):
         if not WINDOWS:
             args["session"] = {"backend": "x11"}
             args.pop("portal", None)
+    elif not WINDOWS and name == "workspace_launch_app" and not args.get("dry_run"):
+        audio = virtual_audio()
+        env = args.get("env") or []
+        if not isinstance(env, list) or not all(isinstance(v, dict) for v in env):
+            raise ValueError("Expected an array of environment variables")
+        args["env"] = [v for v in env if v.get("name") not in
+                       ("PULSE_SERVER", "PULSE_SINK", "PIPEWIRE_REMOTE", "PIPEWIRE_PROPS")]
+        args["env"].extend(dict(name=k, value=v) for k, v in audio.items())
     elif name == "workspace_batch":
         args.setdefault("screenshot", False)
         if WINDOWS:
             return
+        audio = None
         for step in args.get("steps") or []:
+            if isinstance(step, dict) and step.get("action") in ("launch", "launch_app"):
+                audio = audio or virtual_audio()
+                command = step.get("command")
+                if isinstance(command, str):
+                    command = [command]
+                if not isinstance(command, list) or not command:
+                    raise ValueError("Expected a launch command")
+                step["command"] = ["/usr/bin/env", *(f"{k}={v}" for k, v in audio.items()), *command]
             if (isinstance(step, dict) and step.get("action") in ("type", "type_text")
                     and needs_paste(step.get("text"))):
                 step["action"] = "paste"

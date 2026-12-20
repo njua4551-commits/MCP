@@ -11,6 +11,21 @@ Hyprland. Ejecutan las aplicaciones instaladas con los archivos y permisos del
 usuario. Para programas que reutilizan una instancia, usa un perfil independiente
 o una instancia nueva y confirma que la ventana aparece en el espacio virtual.
 
+## Audio del escritorio virtual
+
+Instala `pactl` y usa PulseAudio o PipeWire con `pipewire-pulse`. Al iniciar
+una aplicación con `launch_app` o `batch` (`launch`), el adaptador Linux
+reutiliza o crea la salida nula `linux_virtual`. No cambia la salida predeterminada.
+La salida se comparte entre sesiones y permanece hasta reiniciar el servicio
+de audio. No grabes su monitor para analizar contenido privado; usa el archivo
+autorizado directamente. Sin una salida verificada se bloquea la conexión de audio
+normal de la aplicación. No se expone el socket nativo de PipeWire al escritorio.
+
+Esto dirige clientes que respetan el entorno, no aísla ALSA directo, aplicaciones
+que eligen otro dispositivo ni instancias ya abiertas. No afecta a `linux-real`
+ni al lanzador independiente de Playwright. Reconecta el MCP tras actualizarlo
+cuando terminen los trabajos activos.
+
 ## Preparación
 
 1. Instala Python 3, Xvfb, Xauth, Openbox, `xdpyinfo`, `xwininfo`, `xset`,
