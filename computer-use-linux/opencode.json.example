@@ -11,7 +11,7 @@
       },
       "linux-real": {
         "type": "local",
-        "command": ["computer-use-linux", "mcp"],
+        "command": ["python3", "/ruta/MCP/mcp-portatil/workspace.py", "--real"],
         "codemode": true,
         "protocol": "legacy",
         "disabled": true

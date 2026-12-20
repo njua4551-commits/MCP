@@ -11,6 +11,25 @@ Hyprland. Ejecutan las aplicaciones instaladas con los archivos y permisos del
 usuario. Para programas que reutilizan una instancia, usa un perfil independiente
 o una instancia nueva y confirma que la ventana aparece en el espacio virtual.
 
+## Consultas breves en Linux
+
+El adaptador `mcp-portatil/workspace.py` usa `--real` para el escritorio visible
+y sin argumentos para el virtual. Requiere Python 3. El ejecutable nativo directo
+conserva sus respuestas originales.
+
+- `list_windows` y `workspace_list_windows` resumen ventanas. Usa `full_detail: true`
+  para coordenadas y procesos. Envía la `revision` anterior como `if_unchanged`
+  con las mismas opciones para omitir filas idénticas. Se consulta siempre el
+  estado actual; la revisión breve no detecta cambios internos de la ventana.
+- En `linux-real`, `get_app_state` usa `tree_detail: "minimal"` sin imagen por
+  defecto, también en `run_batch`. Pide `include_screenshot: true` o `tree_detail:
+  "full"` cuando haga falta.
+- `run_batch` y `workspace_batch` aceptan `verify_title` opcional. Añade una
+  consulta final sin repetir acciones (reserva un paso). En el real comprueba
+  inmediatamente una subcadena exacta; el virtual espera hasta 1,5 s. Verifica
+  `ok` y `title_found: true`. Un título ya abierto también coincide: esto solo
+  confirma su presencia, nunca que un guardado o envío haya tenido éxito.
+
 ## Audio del escritorio virtual
 
 Instala `pactl` y usa PulseAudio o PipeWire con `pipewire-pulse`. Al iniciar

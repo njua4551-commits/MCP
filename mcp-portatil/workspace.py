@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Adaptador stdio por sesión para agent-workspace-linux y agent-workspace-windows."""
+"""Adaptador stdio de escritorios virtuales y de computer-use-linux (--real)."""
 import hashlib
 import json
 import os
@@ -236,18 +236,126 @@ def compact_reply(result, call):
                           separators=(",", ":"))}] + [c for c in content if c["type"] != "text"]
 
 
-def forward(child):
+def efficient_catalog(tools, real):
+    if WINDOWS:
+        return
+    for tool in tools:
+        name = tool["name"]
+        props = tool["inputSchema"].get("properties", {})
+        if name == ("list_windows" if real else "workspace_list_windows"):
+            tool.pop("outputSchema", None)
+            tool["description"] = "List window IDs, apps, titles and focus/visibility. full_detail for geometry and process data."
+            props["full_detail"] = {"type": "boolean", "default": False}
+            props["if_unchanged"] = {"type": "string", "description": "Prior revision; omit identical rows."}
+        elif name == ("run_batch" if real else "workspace_batch"):
+            tool.pop("outputSchema", None)
+            props["verify_title"] = {"type": "string", "minLength": 1,
+                "description": "Check for a window containing this title after the steps. Never retries actions."}
+        elif real and name == "get_app_state":
+            tool["description"] = "Read accessibility state. Defaults to minimal nodes without screenshot. Set include_screenshot=true for vision. " + tool["description"]
+
+
+def state_defaults(args):
+    args.setdefault("include_screenshot", False)
+    if not args.get("verbose"):
+        args.setdefault("tree_detail", "minimal")
+
+
+def prepare_request(name, args, real):
+    if WINDOWS:
+        return {}
+    if name == ("list_windows" if real else "workspace_list_windows"):
+        return {"full": args.pop("full_detail", False), "prior": args.pop("if_unchanged", None)}
+    if real and name == "get_app_state":
+        state_defaults(args)
+    if name == ("run_batch" if real else "workspace_batch"):
+        steps = args.get("steps")
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("Expected a nonempty batch")
+        if real:
+            for step in steps:
+                if isinstance(step, dict) and step.get("tool") == "get_app_state":
+                    if isinstance(step.setdefault("args", {}), dict):
+                        state_defaults(step["args"])
+        if "verify_title" in args:
+            title = args.pop("verify_title")
+            if not isinstance(title, str) or not title.strip():
+                raise ValueError("Expected a nonempty title")
+            if real and len(steps) >= 100:
+                raise ValueError("Leave one step for verification")
+            steps.append({"tool": "list_windows", "args": {}} if real else
+                         {"action": "wait_window", "title_contains": title, "timeout_ms": 1500})
+            return {"title": title, "count": len(steps)}
+    return {}
+
+
+def efficient_reply(result, options, real):
+    if not options:
+        return
+    content = result.get("content", [])
+    data = result.get("structuredContent")
+    if not isinstance(data, dict):
+        if not content or content[0].get("type") != "text":
+            return
+        try:
+            data = json.loads(content[0]["text"])
+        except (ValueError, KeyError):
+            return
+    if not isinstance(data, dict) or data.get("error") or data.get("ok") is False:
+        return
+    if "title" in options:
+        rows = data.get("results")
+        if not isinstance(rows, list) or len(rows) != options["count"]:
+            return
+        last = rows[-1]
+        if last.get("ok") is not True:
+            return
+        if real:
+            state = last.get("result", {})
+            if not isinstance(state, dict) or state.get("error") or not isinstance(state.get("windows"), list):
+                return
+            match = next((w for w in state["windows"] if options["title"] in (w.get("title") or "")), None)
+            last["result"] = fields(match, "window_id app_id title") if match else None
+        else:
+            match = last.get("detail", {}).get("window")
+        data["title_found"] = bool(match)
+    else:
+        windows = data.get("windows")
+        if not isinstance(windows, list):
+            return
+        if not options["full"]:
+            keys = "window_id app_id title focused workspace hidden" if real else "id app_id title wm_class visible"
+            data["windows"] = [fields(w, keys) for w in windows]
+            if real:
+                if (data.get("note") or "").startswith("Window list came from Hyprland hyprctl. Terminal windows"):
+                    data.pop("note", None)
+                data = {k: v for k, v in data.items() if v is not None}
+        revision = hashlib.blake2s(json.dumps(data, sort_keys=True).encode(), digest_size=8).hexdigest()
+        if revision == options["prior"]:
+            data = {"unchanged": True}
+        data["revision"] = revision
+    if "structuredContent" in result:
+        result["structuredContent"] = data
+    result["content"] = [{"type": "text", "text": json.dumps(data, ensure_ascii=False,
+                          separators=(",", ":"))}, *content[1:]]
+
+
+def forward(child, real=False):
     for raw in child.stdout:
         message = json.loads(raw)
         result = message.get("result")
         call = pending.pop(message.get("id"), None) if "method" not in message else None
         if isinstance(result, dict):
-            if "serverInfo" in result:
+            if "serverInfo" in result and not real:
                 result["instructions"] = GUIDE
             elif "tools" in result:
-                result["tools"] = list(catalog(result["tools"]))
+                if not real:
+                    result["tools"] = list(catalog(result["tools"]))
+                efficient_catalog(result["tools"], real)
             elif call and not result.get("isError"):
-                compact_reply(result, call)
+                if not real:
+                    compact_reply(result, call[:2])
+                efficient_reply(result, call[2], real)
         send(message)
 
 
@@ -278,9 +386,11 @@ def backend():
 
 
 def main():
-    with subprocess.Popen(backend(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    real = sys.platform == "linux" and sys.argv[1:] == ["--real"]
+    command = [os.getenv("MCP_DESKTOP_BIN") or "computer-use-linux", "mcp"] if real else backend()
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           encoding="utf-8") as child:
-        reader = Thread(target=forward, args=(child,))
+        reader = Thread(target=forward, args=(child, real))
         reader.start()
         try:
             for raw in sys.stdin:
@@ -289,12 +399,14 @@ def main():
                     params = message["params"]
                     name, scope = params["name"], session_scope(params)
                     try:
-                        adapt_call(params, scope)
+                        if not real:
+                            adapt_call(params, scope)
+                        options = prepare_request(name, params.setdefault("arguments", {}), real)
                     except ValueError as exc:
                         send({"jsonrpc": "2.0", "id": message["id"],
                               "error": {"code": -32602, "message": str(exc)}})
                         continue
-                    pending[message["id"]] = (name, scope)
+                    pending[message["id"]] = (name, scope, options)
                 print(json.dumps(message, ensure_ascii=False), file=child.stdin, flush=True)
         finally:
             child.stdin.close()

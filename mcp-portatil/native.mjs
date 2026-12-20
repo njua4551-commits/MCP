@@ -48,6 +48,9 @@ export function desktop() {
   const hint = `No se pudo iniciar ${name}. Instálalo en este equipo o indica su ruta con MCP_DESKTOP_BIN.`;
   const command = override || findExecutable(name, dirs);
   if (!command) throw new Error(hint);
+  if (process.platform === 'linux') {
+    return pythonServer(join(kit, 'workspace.py'), ['--real'], undefined, { MCP_DESKTOP_BIN: command });
+  }
   launch(command, [arg], hint, windows ? {
     ...process.env, PYTHONUTF8: '1', ANONYMIZED_TELEMETRY: 'false',
   } : process.env);
