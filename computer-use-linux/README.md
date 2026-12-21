@@ -30,6 +30,30 @@ conserva sus respuestas originales.
   `ok` y `title_found: true`. Un título ya abierto también coincide: esto solo
   confirma su presencia, nunca que un guardado o envío haya tenido éxito.
 
+## Lotes con comprobaciones opcionales
+
+- `linux-real` en Hyprland: usa `run_batch` con `guard_window_id` obtenido
+  de la ventana enfocada. Ejemplo de lectura:
+  `{"guard_window_id":123,"steps":[{"tool":"focused_window"}],"check_titles":["Editor"]}`.
+  Comprueba foco y ventanas visibles antes y después de cada acción. Detiene
+  los pasos restantes si cambia el foco, aparece otra ventana visible, cambia
+  el puntero entre pasos, se cancela la solicitud o no puede verificar el estado.
+  Usa hasta 30 pasos en la misma ventana: `focused_window`, `get_app_state`,
+  `click`, `press_key`, `type_text`, `set_value`, `perform_action`, `scroll` o
+  `drag`. Para abrir diálogos intencionalmente termina el lote y revisa el nuevo estado.
+- En ambos escritorios `check_titles` es una lista con una subcadena por paso
+  (vacía para omitir). Sustituye `verify_title`, exige detenerse en errores y
+  en el real requiere `guard_window_id`. Espera hasta 1,5 s por título sin
+  repetir la acción. En virtual inserta `wait_window` en el lote y sus resultados
+  (máximo 100 pasos contando esperas); puede coincidir cualquier ventana del
+  escritorio privado. En el real comprueba la ventana fijada y devuelve
+  `verified` por paso. No demuestra que el contenido haya cambiado.
+- La protección es por muestreo: no intercepta el teclado ni detecta todos
+  los movimientos durante clics, diálogos internos o cambios entre lecturas.
+  Una acción ya enviada puede terminar. Si `effect_unknown` es verdadero,
+  revisa el efecto antes de reintentar. No sustituye la autorización del usuario.
+  Sin estos parámetros se conserva la ejecución nativa de lotes.
+
 ## Audio del escritorio virtual
 
 Instala `pactl` y usa PulseAudio o PipeWire con `pipewire-pulse`. Al iniciar

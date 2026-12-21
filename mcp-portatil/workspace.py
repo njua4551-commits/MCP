@@ -8,7 +8,9 @@ import re
 import secrets
 import subprocess
 import sys
-from threading import Lock, Thread
+from queue import Empty, Queue
+from threading import Event, Lock, Thread
+from time import monotonic
 
 WINDOWS = sys.platform == "win32"
 PREFIX = "wv-" if WINDOWS else "lv-"
@@ -249,6 +251,12 @@ def efficient_catalog(tools, real):
             props["if_unchanged"] = {"type": "string", "description": "Prior revision; omit identical rows."}
         elif name == ("run_batch" if real else "workspace_batch"):
             tool.pop("outputSchema", None)
+            props["check_titles"] = {"type": "array", "items": {"type": "string"},
+                "description": "Instead of verify_title: one title substring per step; empty skips. Wait up to 1.5s. Real requires guard_window_id; virtual inserts wait_window steps."}
+            if real:
+                tool["description"] = "Prefer guard_window_id for same-window edits on Hyprland. " + tool["description"]
+                props["guard_window_id"] = {"type": "integer",
+                    "description": "Hyprland: pin to focused window, stop on focus/new window/pointer change between steps. Prefer for same-window edits. Max 30 steps."}
             props["verify_title"] = {"type": "string", "minLength": 1,
                 "description": "Check for a window containing this title after the steps. Never retries actions."}
         elif real and name == "get_app_state":
@@ -272,6 +280,27 @@ def prepare_request(name, args, real):
         steps = args.get("steps")
         if not isinstance(steps, list) or not steps:
             raise ValueError("Expected a nonempty batch")
+        if "check_titles" in args or "guard_window_id" in args:
+            checks = args.pop("check_titles", [""] * len(steps))
+            if (not isinstance(checks, list) or len(checks) != len(steps)
+                    or any(not isinstance(t, str) or (t and not t.strip()) for t in checks)):
+                raise ValueError("Provide one title per step, empty string to skip")
+            if args.get("stop_on_error", True) is not True or "verify_title" in args:
+                raise ValueError("Checks require stop_on_error=true and replace verify_title")
+            args["stop_on_error"] = True
+            if real:
+                return guard_plan(args, checks)
+            if "guard_window_id" in args or not any(checks):
+                raise ValueError("Virtual batches require at least one title check")
+            expanded = []
+            for step, title in zip(steps, checks):
+                expanded.append(step)
+                if title:
+                    expanded.append({"action": "wait_window", "title_contains": title, "timeout_ms": 1500})
+            if len(expanded) > 100:
+                raise ValueError("Too many steps including title checks")
+            args["steps"] = expanded
+            return {}
         if real:
             for step in steps:
                 if isinstance(step, dict) and step.get("tool") == "get_app_state":
@@ -340,9 +369,162 @@ def efficient_reply(result, options, real):
                           separators=(",", ":"))}, *content[1:]]
 
 
-def forward(child, real=False):
+def guard_plan(args, checks):
+    window = args.pop("guard_window_id", None)
+    steps = args["steps"]
+    delay = args.get("delay_ms", 0)
+    if (type(window) is not int or not 1 <= len(steps) <= 30 or
+            type(delay) is not int or not 0 <= delay <= 5000):
+        raise ValueError("Expected guard_window_id, 1–30 steps and delay_ms 0–5000")
+    allowed = {"click", "press_key", "scroll", "type_text", "set_value",
+               "perform_action", "get_app_state", "drag", "focused_window"}
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("tool"), str) or step["tool"] not in allowed:
+            raise ValueError("Guard requires same-window actions; use delay_ms instead of sleep")
+        a = step.setdefault("args", {})
+        if (not isinstance(a, dict) or step.get("sleep_ms") is not None
+                or a.get("window_id", window) != window):
+            raise ValueError("Invalid step or conflicting window")
+        if step["tool"] != "focused_window":
+            a["window_id"] = window
+        if step["tool"] == "get_app_state":
+            state_defaults(a)
+    return {"guard": window, "checks": checks}
+
+
+def cursor():
+    pos = json.loads(subprocess.check_output(["hyprctl", "-j", "cursorpos"],
+                     timeout=1, stderr=subprocess.DEVNULL))
+    return int(pos["x"]), int(pos["y"])
+
+
+def guarded_batch(args, plan, call, cancel, pointer=cursor):
+    window = plan["guard"]
+    rows, images = [], []
+    baseline = snapshot = None
+    failure = None
+    in_flight = False
+
+    def check():
+        if cancel.is_set():
+            raise ValueError("cancelled")
+
+    def inspect():
+        check()
+        data, _ = call("list_windows", {})
+        windows = data["windows"]
+        active = [w for w in windows if w.get("focused") and not w.get("hidden")]
+        if len(active) != 1 or active[0]["window_id"] != window:
+            raise ValueError("focus changed or unavailable")
+        visible = {w["window_id"] for w in windows if not w.get("hidden")}
+        if baseline is not None and visible - baseline:
+            raise ValueError("unexpected window")
+        return visible, active[0].get("title") or ""
+
+    try:
+        pos = pointer()
+        baseline, _ = inspect()
+        for i, (step, title) in enumerate(zip(args["steps"], plan["checks"])):
+            inspect()
+            if pointer() != pos:
+                raise ValueError("pointer moved")
+            a = step["args"]
+            if (snapshot is not None and args.get("auto_snapshot_id") is not False
+                    and a.get("element_index") is not None and a.get("snapshot_id") is None):
+                a["snapshot_id"] = snapshot
+            check()
+            in_flight = True
+            data, extra = call("run_batch", {"steps": [step], "stop_on_error": True})
+            row = data["results"][0]
+            if data.get("ok") is not True or row.get("ok") is not True:
+                raise ValueError("step failed; verify its effects")
+            in_flight = False
+            rows.append(dict(row, step=i))
+            images.extend(extra)
+            if data.get("snapshot_id") is not None:
+                snapshot = data["snapshot_id"]
+            # Native pointer actions can themselves move the cursor.
+            if step["tool"] in ("click", "drag", "scroll", "perform_action"):
+                pos = pointer()
+            start = monotonic()
+            delay = max(.1, args.get("delay_ms", 0) / 1000) if i + 1 < len(args["steps"]) else 0
+            while True:
+                _, current = inspect()
+                if pointer() != pos:
+                    raise ValueError("pointer moved")
+                elapsed = monotonic() - start
+                if title in current and elapsed >= delay:
+                    break
+                if title not in current and elapsed >= 1.5:
+                    raise ValueError("expected title not observed")
+                cancel.wait(.1)
+            check()
+            rows[-1]["verified"] = "focus+title" if title else "focus"
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
+        failure = str(exc) if isinstance(exc, ValueError) else "guard state unavailable"
+    result = {"ok": failure is None, "results": rows, "completed_steps": len(rows),
+              "total_steps": len(args["steps"]), "snapshot_id": snapshot}
+    if failure:
+        result.update(error=failure, effect_unknown=in_flight)
+    return {"isError": bool(failure), "content": [
+        {"type": "text", "text": json.dumps(result, ensure_ascii=False)}, *images]}
+
+
+class GuardChannel:
+    """Route private readbacks through the same native process and snapshot cache."""
+    def __init__(self, child):
+        self.child = child
+        self.lock = Lock()
+        self.cancel = Event()
+        self.internal = {}
+        self.worker = self.request = None
+
+    def write(self, message):
+        with self.lock:
+            print(json.dumps(message, ensure_ascii=False), file=self.child.stdin, flush=True)
+
+    def call(self, name, args):
+        if self.cancel.is_set():
+            raise ValueError("cancelled")
+        token = "guard-" + secrets.token_hex(16)
+        reply = self.internal[token] = Queue()
+        self.write({"jsonrpc": "2.0", "id": token, "method": "tools/call",
+                    "params": {"name": name, "arguments": args}})
+        try:
+            message = reply.get(timeout=12)
+        except Empty:
+            # Keep the channel busy until a late response is consumed.
+            raise ValueError("native timeout; check state before retrying")
+        result = message.get("result", {})
+        if not result or result.get("isError"):
+            raise ValueError("native call failed")
+        content = result.get("content", [])
+        data = result.get("structuredContent")
+        if data is None:
+            data = json.loads(content[0]["text"])
+        if not isinstance(data, dict) or data.get("error"):
+            raise ValueError("invalid native state")
+        return data, [c for c in content if c.get("type") != "text"]
+
+    def start(self, request, args, options):
+        self.request = request
+        self.cancel.clear()
+        def run():
+            result = guarded_batch(args, options, self.call, self.cancel)
+            self.request = None
+            send({"jsonrpc": "2.0", "id": request, "result": result})
+        self.worker = Thread(target=run)
+        self.worker.start()
+
+
+def forward(child, real=False, channel=None):
     for raw in child.stdout:
         message = json.loads(raw)
+        if channel and "method" not in message:
+            queue = channel.internal.pop(message.get("id"), None)
+            if queue is not None:
+                queue.put(message)
+                continue
         result = message.get("result")
         call = pending.pop(message.get("id"), None) if "method" not in message else None
         if isinstance(result, dict):
@@ -390,25 +572,40 @@ def main():
     command = [os.getenv("MCP_DESKTOP_BIN") or "computer-use-linux", "mcp"] if real else backend()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           encoding="utf-8") as child:
-        reader = Thread(target=forward, args=(child, real))
+        channel = GuardChannel(child)
+        reader = Thread(target=forward, args=(child, real, channel))
         reader.start()
         try:
             for raw in sys.stdin:
                 message = json.loads(raw)
+                if (message.get("method") == "notifications/cancelled" and channel.request is not None
+                        and message.get("params", {}).get("requestId") == channel.request):
+                    channel.cancel.set()
+                    continue
                 if message.get("method") == "tools/call":
                     params = message["params"]
                     name, scope = params["name"], session_scope(params)
                     try:
+                        if channel.request is not None or channel.internal:
+                            raise ValueError("Guarded batch active; wait for completion")
                         if not real:
                             adapt_call(params, scope)
                         options = prepare_request(name, params.setdefault("arguments", {}), real)
+                        if "guard" in options:
+                            if pending:
+                                raise ValueError("Wait for pending desktop calls before guarded batch")
+                            channel.start(message["id"], params["arguments"], options)
+                            continue
                     except ValueError as exc:
                         send({"jsonrpc": "2.0", "id": message["id"],
                               "error": {"code": -32602, "message": str(exc)}})
                         continue
                     pending[message["id"]] = (name, scope, options)
-                print(json.dumps(message, ensure_ascii=False), file=child.stdin, flush=True)
+                channel.write(message)
         finally:
+            if channel.worker:
+                channel.cancel.set()
+                channel.worker.join()
             child.stdin.close()
             reader.join()
 

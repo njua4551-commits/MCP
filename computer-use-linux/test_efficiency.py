@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import sys
 import unittest
+from threading import Event
 
 adapter = runpy.run_path(str(Path(__file__).parents[1] / "mcp-portatil/workspace.py"))
 prepare = adapter["prepare_request"]
@@ -13,6 +14,56 @@ compact = adapter["efficient_reply"]
 
 @unittest.skipUnless(sys.platform == "linux", "Linux only")
 class Efficiency(unittest.TestCase):
+    def test_virtual_checkpoints(self):
+        args = {"steps": [{"action": "click"}, {"action": "key"}], "check_titles": ["Save", ""]}
+        prepare("workspace_batch", args, False)
+        self.assertTrue(args["stop_on_error"])
+        self.assertEqual([s["action"] for s in args["steps"]], ["click", "wait_window", "key"])
+        for invalid in ({"check_titles": []}, {"check_titles": ["x"], "stop_on_error": False},
+                        {"check_titles": ["x"], "verify_title": "y"}):
+            with self.assertRaises(ValueError):
+                prepare("workspace_batch", dict(steps=[{}], **invalid), False)
+
+    def test_guarded_steps(self):
+        for case in ("ok", "dialog", "focus", "pointer", "cancel", "native", "missing"):
+            with self.subTest(case=case):
+                actions = []
+                cancel = Event()
+                args = {"guard_window_id": 44, "steps": [{"tool": "press_key"}, {"tool": "click"}],
+                        "check_titles": ["Editor", ""]}
+                plan = prepare("run_batch", args, True)
+
+                def call(name, params):
+                    if name == "list_windows":
+                        rows = [{"window_id": 44, "focused": not (actions and case == "focus"),
+                                 "title": "Other" if case == "missing" else "Editor"}]
+                        if actions and case == "dialog":
+                            rows.append({"window_id": 45})
+                        return {"windows": rows}, []
+                    step = params["steps"][0]
+                    self.assertEqual(step["args"]["window_id"], 44)
+                    actions.append(step["tool"])
+                    if case == "cancel":
+                        cancel.set()
+                    if case == "native":
+                        raise ValueError("timeout")
+                    return {"ok": True, "results": [{"ok": True}]}, []
+
+                def pointer():
+                    return (10 if actions and case == "pointer" else 0, 0)
+
+                r = adapter["guarded_batch"](args, plan, call, cancel, pointer)
+                data = json.loads(r["content"][0]["text"])
+                self.assertEqual(data["ok"], case == "ok")
+                self.assertEqual(actions, ["press_key", "click"] if case == "ok" else ["press_key"])
+                self.assertEqual(data.get("effect_unknown", False), case == "native")
+
+    def test_guard_preflight(self):
+        for step in ({"tool": "click", "args": {"window_id": 4}}, {"tool": "activate_window"},
+                     {"tool": "run_batch"}, {"sleep_ms": 500}):
+            with self.assertRaises(ValueError):
+                prepare("run_batch", {"guard_window_id": 1, "steps": [{"tool": "click"}, step]}, True)
+
     def test_revision(self):
         for real in (True, False):
             name = "list_windows" if real else "workspace_list_windows"
