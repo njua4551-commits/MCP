@@ -3,6 +3,7 @@
   "private": true,
   "description": "Configuracion de referencia para el MCP oficial @playwright/mcp",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/mcp": "0.0.83"
   }
 }

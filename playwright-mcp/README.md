@@ -1,5 +1,53 @@
 # playwright-mcp
 
+## OpenCode en Linux: turnos y dos navegadores
+
+En la entrada local `playwright` cambiá solo el comando a
+`["node", "/ruta/MCP/playwright-mcp/shared.mjs"]`. Conservá el interruptor y
+un timeout de ejecución de 180000 ms. Requiere Node 22.15+ o 24+, `flock`,
+el lanzador Firefox de abajo, Chromium de Playwright y las dependencias de
+`package.json`. Usa el kit local de OpenCode por defecto. Para instalar aquí:
+
+```sh
+npm install
+npx playwright install chromium
+export PLAYWRIGHT_MCP_CLI="$PWD/node_modules/@playwright/mcp/cli.js"
+node test-shared.mjs
+```
+
+Pasá esa variable también al MCP si usás esta instalación. El coordinador
+se comparte por usuario y `XDG_RUNTIME_DIR`, con socket Unix privado, sin
+puerto TCP. Los clientes deben enviar `_meta["ai.opencode/sessionID"]`.
+Todas las conexiones deben usar el mismo kit, versión y perfil. No mezclar
+con lanzadores que usan el perfil directamente. Dot queda independiente.
+
+1. `browser_turn({action:"chromium"})` para trabajo público o pruebas.
+   Un Chromium sin interfaz, contexto temporal por turno. Admite 3 turnos
+   con 4 GiB disponibles, 2 desde 2 GiB y 1 por debajo. Se evalúa al
+   admitir, sin expulsar turnos activos. No iniciar sesión ni importar cookies.
+2. Para cuentas autorizadas, incluidas redes sociales, usar
+   `browser_turn({action:"firefox"})`. Un turno exclusivo; tras adquirirlo
+   o cerrar una pestaña, `browser_tabs` con `list` y luego `select` con índice
+   verificado o `new`. Reutilizar el perfil y conservar las pestañas ajenas.
+   Durante verificación humana usar `hold`, luego `resume` y revalidar destino.
+3. `status` informa ocupación. Cola FIFO por navegador, espera predeterminada
+   15 s (`wait_ms`: 0–60000); si vence, seguir con trabajo independiente.
+   Una sola operación a la vez por sesión. `release` cancela la espera o
+   devuelve el turno. Antes de cambiar de navegador, liberar el anterior.
+   El agente decide según la tarea y permisos; no se transfieren URLs ni credenciales.
+4. Liberar en `finally`, incluso tras error. Exportar resultados autorizados
+   antes: se elimina el contexto Chromium y su directorio temporal al liberar.
+   El turno vence tras 5 min sin llamadas (salvo `hold`) o desconexión.
+   `release` no cierra Firefox. Sin clientes, el coordinador termina tras 15 s.
+
+Los contextos separan almacenamiento web entre agentes de confianza del
+mismo usuario; no son una frontera de seguridad para archivos o código local.
+Se omiten `browser_run_code_unsafe`, `browser_install` y `browser_close`:
+usar herramientas de página, `browser_evaluate` y `release`. Para revertir,
+restaurar `firefox-mcp.mjs` como comando cuando no haya tareas activas.
+`node test-shared.mjs` prueba dos clientes stdio con perfil ficticio y
+servidor de prueba local. `node --test test-idle.mjs` comprueba el reposo.
+
 Este MCP **no es código propio**: es el paquete oficial de Playwright
 ([`@playwright/mcp`](https://github.com/microsoft/playwright-mcp)), instalado
 globalmente con npm. Aquí se mantiene la configuración y el asistente para guardar el token.
