@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -13,13 +13,15 @@ const require = createRequire(process.env.PLAYWRIGHT_MCP_CLI ??
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
 const dir = await mkdtemp(join(tmpdir(), "pw-turns-"));
+const policy = join(dir, "sessions.json");
 const clients = [];
 async function start() {
   const client = new Client({ name: "test", version: "1" });
   clients.push(client);
   await client.connect(new StdioClientTransport({ command: process.execPath,
     args: [fileURLToPath(new URL("./shared.mjs", import.meta.url))],
-    env: { ...process.env, XDG_RUNTIME_DIR: dir, PLAYWRIGHT_USER_DATA_DIR: join(dir, "fake-profile") } }));
+    env: { ...process.env, XDG_RUNTIME_DIR: dir, PLAYWRIGHT_SESSION_FILE: policy,
+      PLAYWRIGHT_USER_DATA_DIR: join(dir, "fake-profile") } }));
   return client;
 }
 const http = createServer((req, res) => {
@@ -57,6 +59,13 @@ try {
   assert((await a.callTool({ name: "browser_turn", arguments: { action: "status" } })).isError);
   assert((await turn(a, "a", "invalid")).isError);
   assert((await call(a, "a", "browser_snapshot")).isError);
+  assert((await turn(a, "a", "firefox")).isError);
+  await writeFile(policy, "{");
+  assert((await turn(a, "a", "firefox")).isError);
+  await writeFile(policy, JSON.stringify(["a", "b", "leaving", "next"]));
+  assert((await turn(a, "other", "firefox")).isError);
+  ok(await turn(a, "other", "chromium"));
+  ok(await turn(a, "other", "release"));
   ok(await turn(a, "a", "firefox"));
   assert((await call(a, "a", "browser_navigate", { url })).isError);
   ok(await call(a, "a", "browser_tabs", { action: "list" }));

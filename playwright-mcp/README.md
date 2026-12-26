@@ -2,6 +2,14 @@
 
 ## OpenCode en Linux: turnos y dos navegadores
 
+Para limitar Firefox por sesión, guardá un arreglo JSON de IDs exactos en
+`~/.config/opencode/firefox-sessions.json` (modo 600). Con `[]` se deniega a todos.
+Sin archivo se mantiene el comportamiento anterior al arrancar. Para exigir el
+archivo incluso al arrancar, definí `PLAYWRIGHT_SESSION_FILE` con su ruta absoluta
+en el entorno del coordinador. Si el archivo exigido falta o es inválido, Firefox
+queda bloqueado. Chromium sigue disponible. Se verifica el ID que aporta OpenCode
+en cada operación; no es aislamiento frente a procesos locales que simulen el cliente.
+
 En la entrada local `playwright` cambiá solo el comando a
 `["node", "/ruta/MCP/playwright-mcp/shared.mjs"]`. Conservá el interruptor y
 un timeout de ejecución de 180000 ms. Requiere Node 22.15+ o 24+, `flock`,

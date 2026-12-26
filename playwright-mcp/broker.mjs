@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { Turns } from "./turns.mjs";
 
 process.umask(0o077);
@@ -24,6 +24,20 @@ const info = { name: "playwright-turns", version: "1.0.0" };
 const config = { browser: { isolated: false, browserName: "chromium" },
   snapshot: { mode: "none" }, codegen: "none", console: { level: "error" } };
 const turns = new Turns();
+const policy = process.env.PLAYWRIGHT_SESSION_FILE ||
+  join(homedir(), ".config/opencode/firefox-sessions.json");
+let restricted = Boolean(process.env.PLAYWRIGHT_SESSION_FILE);
+async function firefoxAllowed(id) {
+  try {
+    const raw = await readFile(policy, "utf8");
+    restricted = true;
+    const ids = JSON.parse(raw);
+    return Array.isArray(ids) && ids.every(x => typeof x === "string") && ids.includes(id);
+  } catch (error) {
+    if (!restricted && error.code === "ENOENT") return true;
+    return false;
+  }
+}
 const text = (value, isError = false) => ({ isError, content: [
   { type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] });
 
@@ -154,7 +168,17 @@ const listener = createServer(socket => {
     const id = params._meta?.["ai.opencode/sessionID"];
     if (typeof id !== "string" || !id || id.length > 160) return text("Falta ID de sesión OpenCode.", true);
     if (!owners.has(id)) owners.set(id, Symbol());
-    try { return await handle(owners.get(id), params, signal); }
+    const owner = owners.get(id);
+    try {
+      const action = params.name === turn.name ? params.arguments?.action : undefined;
+      if (action !== "release" && action !== "status" &&
+          (action === "firefox" || turns.active.get(owner)?.kind === "firefox") &&
+          !await firefoxAllowed(id)) {
+        await turns.release(owner);
+        return text("Firefox no autorizado para esta sesión. Usá Chromium para consultas públicas.", true);
+      }
+      return await handle(owner, params, signal);
+    }
     catch (e) { return text(e.message, true); }
   });
   socket.on("error", () => socket.destroy());
