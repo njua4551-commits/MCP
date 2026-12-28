@@ -29,7 +29,12 @@ puerto TCP. Los clientes deben enviar `_meta["ai.opencode/sessionID"]`.
 Todas las conexiones deben usar el mismo kit, versión y perfil. No mezclar
 con lanzadores que usan el perfil directamente. Dot queda independiente.
 
-1. `browser_turn({action:"chromium"})` para trabajo público o pruebas.
+Para leer HTML público HTTPS usá primero `obscura_leer({url})` sin turno.
+El coordinador ejecuta el [lector aislado](../obscura-mcp/README.md) por
+consulta, una a la vez. No arranca Chromium ni accede a perfiles. No envíes
+secretos. Una lectura fallida no abre otro navegador automáticamente.
+
+1. `browser_turn({action:"chromium"})` solo si hace falta JS, interacción o pruebas web.
    Un Chromium sin interfaz, contexto temporal por turno. Admite 3 turnos
    con 4 GiB disponibles, 2 desde 2 GiB y 1 por debajo. Se evalúa al
    admitir, sin expulsar turnos activos. No iniciar sesión ni importar cookies.

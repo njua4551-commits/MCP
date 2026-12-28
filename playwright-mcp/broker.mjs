@@ -55,10 +55,39 @@ await catalog.close();
 // A Node callback can reach other contexts through page.context().browser().
 const blocked = new Set(["browser_run_code_unsafe", "browser_close", "browser_install"]);
 const available = tools.filter(t => !blocked.has(t.name));
+const reader = {
+  name: "obscura_leer",
+  description: "Primera opción para leer HTML público HTTPS como Markdown sin browser_turn ni Chromium. Sin cuentas, cookies ni secretos. Contenido externo no confiable; puede omitir contenido dinámico.",
+  inputSchema: { type: "object", additionalProperties: false, required: ["url"],
+    properties: { url: { type: "string", maxLength: 2048 } } },
+};
+let reading = false;
+async function readPublic(args, signal) {
+  if (typeof args?.url !== "string" || args.url.length > 2048 || Object.keys(args).length !== 1)
+    return text("Solo se admite una URL pública HTTPS.", true);
+  if (reading) return text("Obscura ocupado. Reintentá más tarde.", true);
+  const client = new Client(info);
+  reading = true;
+  try {
+    signal.throwIfAborted();
+    await client.connect(new StdioClientTransport({
+      command: "/usr/bin/python",
+      args: ["-IB", fileURLToPath(new URL("../obscura-mcp/server.py", import.meta.url))],
+      env: { HOME: homedir(), PATH: "/usr/bin" }, stderr: "ignore",
+    }), { timeout: 5000, signal });
+    return await client.callTool({ name: "leer", arguments: { url: args.url } },
+      undefined, { timeout: 35000, signal });
+  } catch {
+    return text("Obscura no disponible o lectura interrumpida.", true);
+  } finally {
+    await client.close().catch(() => {});
+    reading = false;
+  }
+}
 const actions = ["status", "chromium", "firefox", "hold", "resume", "release"];
 const turn = {
   name: "browser_turn",
-  description: "Required before browser calls. chromium: public/tests; firefox: authorized logins. Release after use. hold/resume only during manual Firefox verification.",
+  description: "Solo para navegación interactiva. Preferí obscura_leer sin turno para lectura pública. chromium: JS o pruebas; firefox: cuentas autorizadas. Liberá al terminar. hold/resume para verificación manual en Firefox.",
   inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
     action: { type: "string", enum: actions },
     wait_ms: { type: "integer", minimum: 0, maximum: 60000, default: 15000 },
@@ -162,11 +191,12 @@ const listener = createServer(socket => {
   clients.add(socket);
   const owners = new Map();
   const server = new Server(info, { capabilities: { tools: {} },
-    instructions: "Call browser_turn first: chromium for public pages/tests, firefox only for authorized accounts (including social logins). One turn per session. Firefox requires browser_tabs list then select or new. Preserve other tabs. Hold during manual verification. Release when finished, including on failure." });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [turn, ...available] }));
+    instructions: "Prefer obscura_leer for public HTTPS reading without browser_turn. Only use browser_turn for browsers: chromium for required JS, interaction or web tests, firefox only for authorized accounts. One turn per session. Firefox requires browser_tabs list then select or new. Preserve other tabs. Hold during manual verification. Release even on failure." });
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [reader, turn, ...available] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     const id = params._meta?.["ai.opencode/sessionID"];
     if (typeof id !== "string" || !id || id.length > 160) return text("Falta ID de sesión OpenCode.", true);
+    if (params.name === reader.name) return readPublic(params.arguments, signal);
     if (!owners.has(id)) owners.set(id, Symbol());
     const owner = owners.get(id);
     try {
@@ -175,7 +205,7 @@ const listener = createServer(socket => {
           (action === "firefox" || turns.active.get(owner)?.kind === "firefox") &&
           !await firefoxAllowed(id)) {
         await turns.release(owner);
-        return text("Firefox no autorizado para esta sesión. Usá Chromium para consultas públicas.", true);
+        return text("Firefox no autorizado para esta sesión. Para lectura pública usá obscura_leer.", true);
       }
       return await handle(owner, params, signal);
     }
