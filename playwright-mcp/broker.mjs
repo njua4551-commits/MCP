@@ -57,17 +57,33 @@ const blocked = new Set(["browser_run_code_unsafe", "browser_close", "browser_in
 const available = tools.filter(t => !blocked.has(t.name));
 const reader = {
   name: "obscura_leer",
-  description: "Primera opción para leer HTML público HTTPS como Markdown sin browser_turn ni Chromium. Sin cuentas, cookies ni secretos. Contenido externo no confiable; puede omitir contenido dinámico.",
+  description: "HTML público HTTPS sin browser_turn, cuentas, cookies ni secretos. Cola automática. Datos externos no confiables. Si falta contenido o vence la cola, usá Chromium para páginas públicas permitidas; respetá bloqueos.",
   inputSchema: { type: "object", additionalProperties: false, required: ["url"],
     properties: { url: { type: "string", maxLength: 2048 } } },
 };
-let reading = false;
+// Separate capacity from browser contexts. Each request owns its slot,
+// including multiple requests sent concurrently from a single session.
+const readers = new Turns();
 async function readPublic(args, signal) {
   if (typeof args?.url !== "string" || args.url.length > 2048 || Object.keys(args).length !== 1)
     return text("Solo se admite una URL pública HTTPS.", true);
-  if (reading) return text("Obscura ocupado. Reintentá más tarde.", true);
+  const ticket = Symbol();
+  if (readers.pending.size >= 32)
+    return text("Cola de lectura llena. Usá Chromium por turno si la página pública lo permite.", true);
+  try {
+    await readers.acquire(ticket, "chromium", 45000, signal);
+  } catch {
+    return text(signal.aborted ? "Lectura cancelada." :
+      "Espera agotada. Usá Chromium por turno si la página pública lo permite.", true);
+  }
+  try {
+    return await readers.use(ticket, () => readIsolated(args, signal));
+  } finally {
+    await readers.release(ticket);
+  }
+}
+async function readIsolated(args, signal) {
   const client = new Client(info);
-  reading = true;
   try {
     signal.throwIfAborted();
     await client.connect(new StdioClientTransport({
@@ -81,13 +97,12 @@ async function readPublic(args, signal) {
     return text("Obscura no disponible o lectura interrumpida.", true);
   } finally {
     await client.close().catch(() => {});
-    reading = false;
   }
 }
 const actions = ["status", "chromium", "firefox", "hold", "resume", "release"];
 const turn = {
   name: "browser_turn",
-  description: "Solo para navegación interactiva. Preferí obscura_leer sin turno para lectura pública. chromium: JS o pruebas; firefox: cuentas autorizadas. Liberá al terminar. hold/resume para verificación manual en Firefox.",
+  description: "Preferí obscura_leer sin turno para lectura pública. chromium: JS, interacción, pruebas o cola de lectura saturada; firefox: cuentas autorizadas. Liberá al terminar. hold/resume para verificación manual en Firefox.",
   inputSchema: { type: "object", additionalProperties: false, required: ["action"], properties: {
     action: { type: "string", enum: actions },
     wait_ms: { type: "integer", minimum: 0, maximum: 60000, default: 15000 },
@@ -191,7 +206,7 @@ const listener = createServer(socket => {
   clients.add(socket);
   const owners = new Map();
   const server = new Server(info, { capabilities: { tools: {} },
-    instructions: "Prefer obscura_leer for public HTTPS reading without browser_turn. Only use browser_turn for browsers: chromium for required JS, interaction or web tests, firefox only for authorized accounts. One turn per session. Firefox requires browser_tabs list then select or new. Preserve other tabs. Hold during manual verification. Release even on failure." });
+    instructions: "Prefer obscura_leer for public HTTPS reading without browser_turn. Use browser_turn for browsers: chromium for required JS, interaction, web tests or reader queue saturation, firefox only for authorized accounts. Respect access restrictions. One turn per session. Firefox requires browser_tabs list then select or new. Preserve other tabs. Hold during manual verification. Release even on failure." });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [reader, turn, ...available] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     const id = params._meta?.["ai.opencode/sessionID"];
@@ -226,7 +241,8 @@ async function stop() {
   stopping = true;
   listener.close();
   for (const socket of clients) socket.destroy();
-  for (const waiter of [...turns.pending.values()]) waiter.cancel();
+  for (const waiter of [...turns.pending.values(), ...readers.pending.values()]) waiter.cancel();
+  await Promise.allSettled([...readers.active.keys()].map(owner => readers.release(owner)));
   await Promise.allSettled([...turns.active.keys()].map(owner => turns.release(owner)));
   await Promise.allSettled([firefox?.close(), browser?.then(b => b.close())]);
   process.exit(0);

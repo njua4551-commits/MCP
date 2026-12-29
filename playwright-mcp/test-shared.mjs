@@ -59,6 +59,11 @@ try {
   assert((await a.callTool({name:"obscura_leer", arguments:{url}})).isError);
   assert((await call(a, "a", "obscura_leer", {url:"https://127.0.0.1/"})).isError);
   assert((await call(a, "a", "obscura_leer", {url, cookies:"no"})).isError);
+  // Even rejected URLs must reach the isolated reader, not lose the race
+  // against another session or a parallel call in the same session.
+  const batch = await Promise.all(Array.from({length: 10}, (_, i) =>
+    call(i % 2 ? a : b, `reader-${i % 4}`, "obscura_leer", {url:"https://127.0.0.1/"})));
+  assert.equal(batch.filter(r => r.isError && /Lectura rechazada/.test(r.content[0].text)).length, 10);
   assert.equal(JSON.parse(ok(await turn(a, "a", "status"))).current, null);
   assert(!tools.some(t => /unsafe|browser_close/.test(t.name)));
   assert((await a.callTool({ name: "browser_turn", arguments: { action: "status" } })).isError);
