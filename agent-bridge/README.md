@@ -1,9 +1,30 @@
 # Centro de inteligencia · OpenCode V2
 
+## Recuerdos locales
+
+Usar el Python de `~/.local/share/agent-bridge/venv` con `-IB test_memory.py`.
+Actualizar primero `bridge.py` y los complementos. Sin `memory-v1`, los proyectos
+anteriores siguen en MemFS. Ejecutar `-IB migrate_memory.py` para simular y,
+con autorización, repetir con `--apply` sin ediciones concurrentes. El script
+bloquea los proyectos, valida árboles, fechas, mensajes y bytes de cada nota,
+y publica todo por renombrado. Si hay cambios pendientes o ramas divergentes,
+revisarlos antes de volver a intentar. No sobrescribe un destino existente.
+
+Cada repositorio privado está en `~/.local/share/agent-bridge/memory-v1/<hash>`.
+Los identificadores Git cambian al excluir otros archivos; `.git/legacy.json`
+traduce las revisiones antiguas. No hay sincronización posterior. `letta.export`
+solo incluye la copia histórica de Letta. Para recuperar el almacén nuevo,
+conservar el directorio completo, incluidos `.git`, más `projects/` (ajustes,
+marcadores e índices). En caso de fallo detener escrituras y verificar la copia
+en una ubicación aislada antes de restaurarla. Volver al código anterior dirige
+los cambios a MemFS: conciliar primero las escrituras posteriores a la migración.
+
+## Componentes
+
 Complementos de servidor y terminal para OpenCode 2.5.1. Sin servicio adicional. La interfaz usa `/inteligencia`, la paleta o el panel. En conversación no hacen falta comandos.
 
 - `index.ts` registra `agent_lookup`, `agent_save`, `hermes_send`, `agent_native` y los hooks de contexto y reposo. El modelo decide si guarda una preferencia explícita, una decisión duradera o un procedimiento verificado. Respeta las reglas de cada espacio.
-- `bridge.py` crea un agente de Letta Code local al primer guardado. El identificador de modelo en la creación es metadato; no se inicia una conversación de Letta ni se necesita su API. Las sesiones del mismo directorio real comparten notas. En directorios distintos se usan agentes distintos. El índice cubre las notas creadas por el puente, no el historial de chat.
+- `bridge.py` comparte recuerdos entre sesiones del mismo directorio real y separa proyectos. El índice cubre notas explícitas del puente, no conversaciones. Con `memory-v1` activo, guardar, buscar y restaurar recuerdos requiere solo el entorno Python del puente y Git. El modelo semántico local es opcional. Letta se usa para habilidades aprendidas y operaciones nativas.
 - Las habilidades aprendidas se versionan en MemFS y se publican en `~/.hermes/skills/opencode` con prefijo de proyecto. Hermes independiente las puede ver. El puente filtra las de otros directorios y no sobrescribe las originales. Las plataformas y requisitos de cada habilidad siguen aplicando.
 - Al terminar un turno con escrituras se agrupan duplicados exactos y se actualizan los vectores locales. El chat recibe hasta tres recuerdos completos como datos: 1100 caracteres en conjunto, hasta 1800 para uno largo. Se omiten coincidencias por debajo del 80 % del mejor resultado. Los recuerdos recuperados llegan al proveedor de OpenCode. El filtro de secretos es heurístico. Eliminar un elemento no borra el historial Git. Desde Configuración se puede desactivar el recuerdo automático, el aprendizaje, la recuperación o la búsqueda semántica.
 - `agent_lookup` devuelve cuatro resultados de `search`, `skills` o `history` por página (`offset`: 0, 4, 8…). Con `name` busca por nombre exacto. `view` abre una habilidad de 2400 caracteres en 2400. El panel sigue usando las listas independientes del chat.
@@ -59,7 +80,7 @@ Muestra de 12 flujos de usuario por producto, no porcentaje del código, comando
 | Hermes | Puntos | Letta Code | Puntos |
 |---|---:|---|---:|
 | Buscar y leer guías, recursos y controlar visibilidad local | 1 | Crear y seleccionar agente local por directorio | 1 |
-| Crear, actualizar y versionar habilidades propias | 1 | Guardar, modificar y eliminar notas en MemFS | 1 |
+| Crear, actualizar y versionar habilidades propias | 1 | Notas del puente (almacén propio tras migrar) | 1 |
 | Consultar sesiones, buscar mensajes y ver uso del directorio | 1 | Recuperación semántica y agrupación local del puente | 1 |
 | Consultar estado de proyecto, curador y checkpoints | 1 | Historial Git y restauración por elemento | 1 |
 | Estado, arranque y parada de Gateway individual | 1 | Inspección de archivos nativos, cambios y tokens | 1 |

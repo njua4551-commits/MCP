@@ -166,7 +166,7 @@ async function menu(ctx: Context, directory: string, changed: () => void, sectio
       if (!history.length)
         return await dialog.alert({ title: option, message: "Todavía no hay versiones." })
       const line = await dialog.select({
-        title: "Versiones de MemFS",
+        title: "Versiones de recuerdos y habilidades",
         options: history.map((value) => ({
           value,
           title: value.slice(62),
@@ -314,9 +314,9 @@ function Center(props: { ctx: Context; sessionID: string; revision: number; chan
                 "Habilidades",
               )}
               {row(
-                "Letta · recuerdos",
-                s().letta ? `${s().memory}` : "No disponible",
-                s().letta,
+                s().localMemory ? "OpenCode · recuerdos" : "Letta · recuerdos",
+                s().localMemory || s().letta ? `${s().memory}` : "No disponible",
+                s().localMemory || s().letta,
                 "Recuerdos",
               )}
               {row(

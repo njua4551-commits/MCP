@@ -164,7 +164,7 @@ export default {
       )
       add(
         "agent_save",
-        "MemFS: save/delete/restore (revision de history); expected=version actual o vacío si no existe. Nombre a-z 0-9 guiones ≤37. Skill: descripción y pasos probados. Sin secretos ni chats.",
+      "Local: save/delete/restore (revision de history); expected=version actual o vacío si no existe. Nombre a-z 0-9 guiones ≤37. Skill: descripción y pasos probados. Sin secretos ni chats.",
         {
           op: { enum: ["save", "delete", "restore"] },
           revision: { type: "string", maxLength: 40 },

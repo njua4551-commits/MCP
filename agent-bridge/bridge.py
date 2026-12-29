@@ -1,4 +1,4 @@
-"""Project-scoped OpenCode adapter for local Letta MemFS and Hermes skills."""
+"""Project-scoped OpenCode memory and optional Letta/Hermes integrations."""
 import fcntl
 import hashlib
 import json
@@ -155,13 +155,47 @@ class Bridge:
         self.state = DATA / "projects" / self.key
         self.state.mkdir(parents=True, exist_ok=True)
         self.lock = (self.state / "lock").open("a")
-        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        # A migration holds the directory exclusively until the store is published.
+        gate = os.open(DATA, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(gate, fcntl.LOCK_SH)
+            fcntl.flock(self.lock, fcntl.LOCK_EX)
+        finally:
+            os.close(gate)
         self.settings = self.state / "settings.json"
         self.generation = self.state / "generation"
         self.cfg = {"recall": True, "learning": True, "remember": True, "semantic": True, "hidden": [],
                     **load(self.settings, {})}
         self.agent = self.state / "agent"
-        self.root = self.memory(self.agent.read_text()) if self.agent.exists() else None
+        store = DATA / "memory-v1"
+        self.local = store.is_dir()
+        self.marker = self.state / "local-memory"
+        check(not store.is_symlink() and (self.local or not self.marker.exists()),
+              "Almacén de recuerdos no disponible")
+        self.notes = store / self.key
+        if self.local:
+            check(self.notes.resolve() == self.notes and not self.notes.is_symlink())
+            if self.notes.exists():
+                check((self.notes / ".git").is_dir() and not (self.notes / ".git").is_symlink(),
+                      "Repositorio de recuerdos no válido")
+            else:
+                check(not self.marker.exists() and not self.agent.exists(), "Falta migrar o recuperar recuerdos")
+        self._root = None
+
+    @property
+    def root(self):
+        if self._root is None and self.agent.exists():
+            try:
+                self._root = self.memory(self.agent.read_text())
+            except (OSError, ValueError):
+                if not self.local:
+                    raise
+        return self._root
+
+    def repository(self, kind):
+        if self.local and kind == "memory":
+            return self.notes if self.notes.is_dir() else None
+        return self.root
 
     def memory(self, agent):
         check(re.fullmatch(r"agent-local-[0-9a-f-]{36}", agent))
@@ -169,31 +203,44 @@ class Bridge:
         check(root.resolve() == root and (root / ".git").is_dir(), "MemFS no disponible")
         return root
 
-    def ensure(self):
+    def ensure(self, kind="skill"):
+        if self.local and (kind == "memory" or not self.notes.exists()):
+            if not self.notes.exists():
+                with tempfile.TemporaryDirectory(dir=self.notes.parent) as tmp:
+                    repo = Path(tmp) / "repo"
+                    repo.mkdir(mode=0o700)
+                    run(["git", "init", "-q", "-b", "main", "--template="], repo)
+                    self.git("commit", "--allow-empty", "-qm", "OpenCode", root=repo)
+                    repo.rename(self.notes)
+                atomic(self.marker, "1")
+            if kind == "memory":
+                return
         if not self.root:
+            check(not self.agent.exists(), "MemFS no disponible")
             out = run(["letta", "--backend", "local", "agents", "create", "--name",
                        "OpenCode-" + self.key, "--personality", "blank", "--model",
                        "openai/gpt-4o-mini"], self.state)
             agent = json.loads(out)["id"]
-            self.root = self.memory(agent)
+            self._root = self.memory(agent)
             atomic(self.agent, agent)
 
-    def git(self, *args):
+    def git(self, *args, root=None):
         return run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=OpenCode",
-                    "-c", "user.email=bridge@localhost", *args], self.root)
+                    "-c", "user.email=bridge@localhost", *args], root or self.root)
 
     def file(self, kind, name):
         check(kind in ("memory", "skill"))
         check(valid_name(name))
-        path = self.root / "opencode" / kind / (name + ".md")
+        path = self.repository(kind) / "opencode" / kind / (name + ".md")
         check(path.resolve() == path, "Enlace no permitido")
         return path
 
     def docs(self, kind):
-        if not self.root:
+        root = self.repository(kind)
+        if not root:
             return {}
         result = {}
-        for p in (self.root / "opencode" / kind).glob("*.md"):
+        for p in (root / "opencode" / kind).glob("*.md"):
             if not valid_name(p.stem) or p.resolve() != p or not p.is_file():
                 continue
             try:
@@ -304,18 +351,23 @@ class Bridge:
                 desc = text.splitlines()[0].lstrip("# ").strip()[:180]
                 check(desc and len(text.splitlines()) > 1, "Incluye descripción y pasos verificados")
                 text = f"---\nname: {ident}\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\n\n{text}"
-        check(self.root or text, "No existe")
-        self.ensure()
+        check(self.repository(kind) or text, "No existe")
+        self.ensure(kind)
+        root = self.repository(kind)
+
+        def git(*args):
+            return self.git(*args, root=root)
+
         path = self.file(kind, name)
-        rel = str(path.relative_to(self.root))
-        check(not self.git("status", "--porcelain", "--", rel), "Hay cambios pendientes en MemFS")
+        rel = str(path.relative_to(root))
+        check(not git("status", "--porcelain", "--", rel), "Hay cambios pendientes en el repositorio")
         old = path.read_text() if path.exists() else None
         if expected is not None:
             check(expected == (digest(old.strip()) if old is not None else ""),
                   "Otra sesión modificó este elemento. Vuelve a abrirlo antes de editar.")
         if revision:
             check(re.fullmatch("[a-f0-9]{40}", revision))
-            text = clean(self.git("show", revision + ":" + rel), 9000 if kind == "skill" else 1000)
+            text = clean(git("show", revision + ":" + rel), 9000 if kind == "skill" else 1000)
         if text is None:
             check(old, "No existe")
         if kind == "skill":
@@ -337,16 +389,16 @@ class Bridge:
             write(path, text)
             if kind == "skill":
                 write(target, text)
-            self.git("add", "--", rel)
-            self.git("commit", "--only", "-qm", f"OpenCode: {kind}/{name}", "--", rel)
+            git("add", "--", rel)
+            git("commit", "--only", "-qm", f"OpenCode: {kind}/{name}", "--", rel)
         except Exception:
             write(path, old)
             if kind == "skill":
                 write(target, old)
-            self.git("reset", "-q", "HEAD", "--", rel)
+            git("reset", "-q", "HEAD", "--", rel)
             raise
         (self.state / "pending").touch()
-        return {"name": name, "revision": self.git("rev-parse", "HEAD")}
+        return {"name": name, "revision": git("rev-parse", "HEAD")}
 
     def call(self, op, name="", text="", kind="memory", revision="", expected=None, offset=None, params=None):
         if op in ("native", "flow", "maintenance", "relay"):
@@ -375,7 +427,8 @@ class Bridge:
             learned = self.docs("skill")
             return dict(hermes=bool(shutil.which("hermes") and (HERMES / "skills").is_dir()
                                     and disabled_skills() is not None),
-                        letta=bool(shutil.which("letta")), initialized=bool(self.root),
+                        letta=bool(shutil.which("letta")), localMemory=self.local,
+                        initialized=bool(self.repository("memory")),
                         memory=len(self.docs("memory")), skills=len((set(skills) | set(learned)) - set(hidden)),
                         learned=len(learned), model=model_ready(), **self.cfg)
         if op == "toggle":
@@ -449,21 +502,27 @@ class Bridge:
             atomic(self.settings, json.dumps(self.cfg))
             return name not in hidden
         if op == "history":
-            if not self.root:
-                return []
             check(not name or valid_name(name))
-            paths = [f"opencode/{t}/{name}.md" for t in ("memory", "skill")] if name else ["opencode"]
-            entries = self.git("log", "-50", "--format=%H %as %s", "--", *paths)
             result = []
-            for line in entries.splitlines():
-                match = re.fullmatch(r"([0-9a-f]{40}) \S+ OpenCode: (memory|skill)/([a-z0-9-]+)", line)
-                if match:
-                    rev, category, key = match.groups()
-                    if self.git("ls-tree", "--name-only", rev, "--", f"opencode/{category}/{key}.md"):
-                        result.append(line)
+            for category in ("memory", "skill"):
+                root = self.repository(category)
+                if not root:
+                    continue
+                path = f"opencode/{category}" + (f"/{name}.md" if name else "")
+                entries = self.git("log", "-50", "--format=%ct %H %as %s", "--", path, root=root)
+                for entry in entries.splitlines():
+                    stamp, _, line = entry.partition(" ")
+                    match = re.fullmatch(r"([0-9a-f]{40}) \S+ OpenCode: "+category+r"/([a-z0-9-]+)", line)
+                    if match:
+                        rev, key = match.groups()
+                        if self.git("ls-tree", "--name-only", rev, "--", f"opencode/{category}/{key}.md", root=root):
+                            result.append((int(stamp), line))
+            result = [line for _, line in sorted(result, key=lambda row: -row[0])[:50]]
             return result if offset is None else result[offset:offset+4]
         if op in ("save", "delete", "restore"):
             if op == "restore":
+                if self.local and kind == "memory":
+                    revision = load(self.notes / ".git/legacy.json", {}).get(revision, revision)
                 check(revision and any(line.startswith(revision+" ") and line.endswith(f" OpenCode: {kind}/{name}")
                                        for line in self.call("history", name=name)))
             elif op == "save":
