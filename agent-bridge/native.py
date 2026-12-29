@@ -3,7 +3,6 @@ import json
 import re
 import sqlite3
 import subprocess
-import tempfile
 from contextlib import closing
 from pathlib import Path
 
@@ -24,10 +23,6 @@ OPS = {
     "jobs.list": "q? offset?", "jobs.read": "id", "jobs.pause": "id", "jobs.resume": "id",
     "skills.find": "q? offset?", "skills.read": "name offset?", "skills.files": "name offset?",
     "skills.show": "name", "skills.hide": "name", "settings.set": "name value",
-    "letta.status": "", "letta.model": "", "letta.skills": "offset?",
-    "letta.search": "q", "letta.backups": "offset?", "letta.backup": "",
-    "letta.mcp": "offset?", "letta.recent": "", "letta.export": "",
-    "letta.files": "q? offset?", "letta.read": "name offset?", "letta.diff": "offset?",
     "gmail.search": "q? page?", "gmail.read": "id offset?",
     "gmail.send": "to subject body", "gmail.reply": "id to body",
     "gmail.draft": "to subject body", "calendar.list": "q? page?",
@@ -41,7 +36,6 @@ GROUPS = {
     "team": "equipo agentes autónomos revisión mezcla modelos moa kanban segundo plano",
     "gateway": "canales mensajería estado conexión conectar configuración telegram buzón /oc",
     "hermes": "uso tokens sesiones recuerdos memoria consumo historial proyecto curator checkpoints",
-    "letta": "agente memoria memfs modelos historial copias respaldo tokens mensajes",
     "skills": "habilidades opcionales procedimientos catálogo",
     "settings": "configuración preferencias memoria aprendizaje",
     "board": "kanban tablero tareas pendientes",
@@ -60,7 +54,6 @@ NOTES = {
     "jobs": "Solo cron existente de Hermes. Para nuevas tareas usar automation de OpenCode.",
     "hermes": "Sesiones, mensajes y uso del directorio actual; memoria global de Hermes solo a petición.",
     "settings": "name: recall/semantic/learning/remember; value: on/off.",
-    "letta": "Agente local del directorio. search/recent: mensajes. files/read: Markdown nativo. export: copia privada con historial Git.",
     "gmail": "OAuth de Hermes o Gmail IMAP/SMTP de Gateway (solo INBOX, sin borradores). Leer antes de responder; confirmar destinatario. Sin adjuntos.",
     "calendar": "Fechas ISO 8601 con zona; sin invitaciones.",
     "docs": "append añade texto al final de la primera pestaña. No repetir sin verificar.",
@@ -106,70 +99,6 @@ def gateway():
             "platforms": {k: v.get("state") for k, v in channels.items()
                           if isinstance(v, dict)} if alive else {},
             "googleOAuthFile": (HERMES / "google_token.json").is_file()}
-
-
-def letta(b, op, p, offset):
-    check(b.root, "Todavía no hay agente local en este directorio")
-    agent = b.agent.read_text()
-
-    def cli(*args):
-        return json.loads(run(["letta", "--backend", "local", *args, "--agent", agent], b.state))
-
-    if op == "letta.status":
-        status = cli("memory", "status")
-        tokens = cli("memory", "tokens", "--format", "json")
-        return {"backend": "local", "dirty": status["dirty"], "coreTokens": tokens["total_tokens"],
-                "core": [{"file": excerpt(f["path"]), "tokens": f["tokens"]} for f in tokens["files"][:4]],
-                "notes": len(b.docs("memory")), "skills": len(b.docs("skill"))}
-    if op == "letta.diff":
-        rows = b.git("status", "--porcelain", "--untracked-files=all").splitlines()
-        return [excerpt(row, 180) for row in rows[offset:offset+4]]
-    if op in ("letta.files", "letta.read"):
-        def visible(path):
-            rel = path.relative_to(b.root)
-            return (path.suffix == ".md" and rel.parts[0] != "opencode"
-                    and not any(s.startswith(".") for s in rel.parts)
-                    and path.resolve() == path and path.is_file() and path.stat().st_size <= 512000)
-
-        if op == "letta.read":
-            path = b.root / p["name"]
-            check(path.is_relative_to(b.root) and visible(path), "No es un documento nativo de este agente")
-            return chunk(path.read_text(), offset)
-        q = p.get("q", "").casefold()
-        return sorted(excerpt(f.relative_to(b.root), 240) for f in b.root.rglob("*.md")
-                      if visible(f) and q in str(f.relative_to(b.root)).casefold())[offset:offset+4]
-    if op in ("letta.backup", "letta.export"):
-        check(not any(f.is_symlink() for f in b.root.rglob("*")), "MemFS contiene enlaces")
-        if op == "letta.export":
-            dest = Path(tempfile.mkdtemp(dir=b.state, prefix="export-")) / "memory"
-            check(dest.resolve() == dest)
-            result = cli("memory", "export", "--out", str(dest))
-            check(result["exportedTo"] == str(dest) and result["agentId"] == agent and
-                  (dest / ".git").is_dir() and (dest / "MEMORY.md").is_file(), "Exportación no confirmada")
-            return {"path": str(dest), "history": True}
-        result = cli("memory", "backup")
-        name = result["backupName"]
-        check(re.fullmatch(r"memory-backup-[\d-]+", name) and
-              (b.root.parent / name).is_dir() and
-              (b.root.parent / name / ".git").is_dir(), "Copia no confirmada")
-        return name
-    if op == "letta.backups":
-        return [excerpt(row["name"]) for row in cli("memory", "backups")["backups"][offset:offset+4]]
-    if op == "letta.model":
-        info = cli("model", "get")
-        return {"model": excerpt(info["model"]), "context": info.get("context_window_limit"),
-                "note": "Metadatos de Letta; no cambia el modelo de OpenCode"}
-    if op in ("letta.search", "letta.recent"):
-        args = ["search", "--mode", "fts", "--query="+p["q"]] if op == "letta.search" else ["list"]
-        rows = cli("messages", *args, "--compact", "--limit", "4")
-        return [{"role": row["message_type"], "excerpt": excerpt(row.get("content"), 240)}
-                for row in rows[:4] if row.get("message_type") in ("user_message", "assistant_message")
-                and row.get("agent_id") in (None, agent)]
-    if op == "letta.skills":
-        rows = cli("skills", "list")["skills"]
-    else:
-        rows = cli("mcp", "list")
-    return [excerpt(r.get("name") if isinstance(r, dict) else r, 96) for r in rows[offset:offset+4]]
 
 
 def records(b, op, p, offset):
@@ -367,13 +296,9 @@ def _dispatch(b, op, params):
         return team(b, op, p, offset)
     if op.startswith(("settings.", "skills.")):
         return project(b, op, p, offset)
-    if op in ("letta.backup", "letta.export"):
-        return letta(b, op, p, offset)
     # A network call or another CLI must never stall recall/edits for this project.
     b.lock.close()
     try:
-        if op.startswith("letta."):
-            return letta(b, op, p, offset)
         if op.startswith(("hermes.", "gateway.", "board.", "jobs.")):
             return hermes(b, op, p, offset)
         from workspace import dispatch as google

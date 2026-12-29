@@ -26,7 +26,6 @@ export type Row = {
 }
 export type Status = {
   hermes: boolean
-  letta: boolean
   localMemory: boolean
   initialized: boolean
   model: boolean

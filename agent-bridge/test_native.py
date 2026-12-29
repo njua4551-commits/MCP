@@ -1,4 +1,4 @@
-"""Real local Letta in a disposable HOME. No user account, Gateway or remote traffic."""
+"""Native operations in a disposable HOME. No user account, Gateway or remote traffic."""
 import base64
 import json
 import os
@@ -29,7 +29,7 @@ def check_local(home, call):
     assert set(flat) == {*native.OPS, "help"} and len(flat) == len(set(flat))
     assert all(op.partition(".")[0] in native.GROUPS for op in flat if op != "help")
     assert not any(op.startswith(("gmail.", "hermes.", "board.", "jobs.")) for op in ops[0])
-    assert "gmail.send" in ops[2] and "letta.export" in ops[2]
+    assert "gmail.send" in ops[2] and not any(x.startswith("letta.") for x in flat)
     assert "gmail.read id offset?" in call("help", q="correo")["ops"]
     rejected(call, "gateway.restart")
     rejected(call, "help", shell="abc")
@@ -94,18 +94,8 @@ def check_local(home, call):
         rejected(b.call, "restore", name="local", expected="", revision=revision)
     finally:
         b.lock.close()
-    state = call("letta.status")
-    assert not state["dirty"] and state["notes"] == 1 and state["coreTokens"] > 0
-    assert "MEMORY.md" in call("letta.files")
-    assert "text" in call("letta.read", name="MEMORY.md")
-    rejected(call, "letta.read", name="../memory/MEMORY.md")
-    rejected(call, "letta.read", name="opencode/memory/local.md")
-    assert not call("letta.search", q="missing") and not call("letta.recent")
-    assert call("letta.backup") in call("letta.backups")
-    dest = Path(call("letta.export")["path"])
-    assert dest.is_relative_to(home) and (dest / "opencode/memory/local.md").read_text().strip() == "example"
-    assert not call("letta.diff")
-    print("OK: real Letta MemFS, restore conflict, native files, messages, backup, export and clean Git")
+    rejected(call, "letta.status")
+    print("OK: restore conflict and retired operations")
 
 
 def check_mail(home, call):

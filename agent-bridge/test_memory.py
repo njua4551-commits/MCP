@@ -19,17 +19,27 @@ def migration():
         assert bridge.HOME == home
         b = bridge.Bridge(home)
         agent = "agent-local-" + "a" * 36
-        src = bridge.MEMFS / agent / "memory"
+        src = migration.MEMFS / agent / "memory"
         src.mkdir(parents=True)
-        b.agent.write_text(agent)
+        (b.state / "agent").write_text(agent)
         migration.git(src, "init", "-q", "-b", "main", "--template=")
         (src / "private").write_text("excluded")
         migration.git(src, "add", "private")
         migration.git(src, "commit", "-qm", "initial")
-        old = b.call("save", name="tema", text="inicial")["revision"]
-        b.call("delete", name="tema")
-        b.call("save", name="nuevo", text="actual")
-        head = b.git("rev-parse", "HEAD")
+        for kind in ("memory", "skill"):
+            folder = src / "opencode" / kind
+            folder.mkdir(parents=True)
+            for name, value in (("tema","inicial"), ("tema",None), ("nuevo","actual")):
+                path = folder / (name + ".md")
+                if value:
+                    path.write_text(value + "\n")
+                else:
+                    path.unlink()
+                migration.git(src, "add", "-A")
+                migration.git(src, "commit", "-qm", f"OpenCode: {kind}/{name}")
+                if value == "inicial" and kind == "memory":
+                    old = migration.git(src, "rev-parse", "HEAD").decode().strip()
+        head = migration.git(src, "rev-parse", "HEAD")
         b.lock.close()
         dest = bridge.DATA / "memory-v1"
         with patch.object(migration, "copy_memory", side_effect=InterruptedError):
@@ -47,11 +57,15 @@ def migration():
             pass
         else:
             raise AssertionError("Duplicate activation")
-        assert b.git("rev-parse", "HEAD") == head
-        shutil.rmtree(bridge.MEMFS)
+        migration.migrate(True, "skill")
+        assert migration.git(src, "rev-parse", "HEAD") == head
+        shutil.rmtree(migration.MEMFS)
         b = bridge.Bridge(home)
         assert b.call("search")[0]["text"] == "actual"
         assert not (b.notes / "private").exists()
+        assert not (b.notes / "opencode/skill").exists()
+        assert not (b.learned / "opencode/memory").exists()
+        assert b.git("log", "--format=%s", root=b.learned).count("OpenCode:") == 3
         assert b.git("log", "--format=%s", root=b.notes).count("OpenCode:") == 3
         b.call("restore", name="tema", revision=old, expected="")
         assert b.call("search", name="tema")[0]["text"] == "inicial"

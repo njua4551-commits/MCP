@@ -1,4 +1,4 @@
-"""Integration smoke test. Run with the private bridge Python and Letta on PATH."""
+"""Integration smoke test. Run with the private bridge Python and Git on PATH."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -118,12 +118,10 @@ def main():
         assert not call("search", name="inexistente", offset=0)
         call("search", offset=-1, error=True)
         print("OK: complete panel, hidden skills, paged chat, exact name and version")
-        agent = next(store.glob("projects/*/agent")).read_text()
-        status = subprocess.check_output(
-            ["letta", "--backend", "local", "memory", "status", "--agent", agent],
-            cwd=home, env=env, text=True)
-        assert json.loads(status)["dirty"] is False
-        print("OK: Letta MemFS clean")
+        for kind in ("skill", "memory"):
+            repo, = (store / (kind + "-v1")).iterdir()
+            assert not subprocess.check_output(["git", "status", "--porcelain"], cwd=repo, env=env)
+        assert not (home / ".letta").exists()
 
 
 if __name__ == "__main__":

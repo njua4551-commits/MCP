@@ -1,4 +1,4 @@
-"""Offline tests. Use the bridge venv, Letta and an actual Hermes CLI on PATH."""
+"""Offline tests. Use the bridge venv and an actual Hermes CLI on PATH."""
 import json
 import os
 import runpy

@@ -1,4 +1,4 @@
-"""Project-scoped OpenCode memory and optional Letta/Hermes integrations."""
+"""Project-scoped OpenCode memory and optional Hermes integrations."""
 import fcntl
 import hashlib
 import json
@@ -19,7 +19,6 @@ HOME = Path.home()
 DATA = HOME / ".local/share/agent-bridge"
 MODEL = DATA / "model"
 HERMES = HOME / ".hermes"
-MEMFS = HOME / ".letta/lc-local-backend/memfs"
 SECRET = re.compile(
     r"(?i)-----BEGIN .*PRIVATE KEY|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{12,}"
     r"""|(?:password|contraseña|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*\S+"""
@@ -166,67 +165,38 @@ class Bridge:
         self.generation = self.state / "generation"
         self.cfg = {"recall": True, "learning": True, "remember": True, "semantic": True, "hidden": [],
                     **load(self.settings, {})}
-        self.agent = self.state / "agent"
-        store = DATA / "memory-v1"
-        self.local = store.is_dir()
-        self.marker = self.state / "local-memory"
-        check(not store.is_symlink() and (self.local or not self.marker.exists()),
-              "Almacén de recuerdos no disponible")
-        self.notes = store / self.key
-        if self.local:
-            check(self.notes.resolve() == self.notes and not self.notes.is_symlink())
-            if self.notes.exists():
-                check((self.notes / ".git").is_dir() and not (self.notes / ".git").is_symlink(),
-                      "Repositorio de recuerdos no válido")
-            else:
-                check(not self.marker.exists() and not self.agent.exists(), "Falta migrar o recuperar recuerdos")
-        self._root = None
-
-    @property
-    def root(self):
-        if self._root is None and self.agent.exists():
-            try:
-                self._root = self.memory(self.agent.read_text())
-            except (OSError, ValueError):
-                if not self.local:
-                    raise
-        return self._root
+        self.notes = DATA / "memory-v1" / self.key
+        self.learned = DATA / "skill-v1" / self.key
+        for kind in ("memory", "skill"):
+            self.repository(kind)
 
     def repository(self, kind):
-        if self.local and kind == "memory":
-            return self.notes if self.notes.is_dir() else None
-        return self.root
-
-    def memory(self, agent):
-        check(re.fullmatch(r"agent-local-[0-9a-f-]{36}", agent))
-        root = MEMFS / agent / "memory"
-        check(root.resolve() == root and (root / ".git").is_dir(), "MemFS no disponible")
-        return root
+        check(kind in ("memory", "skill"))
+        repo = self.notes if kind == "memory" else self.learned
+        check(repo.resolve() == repo and not repo.is_symlink() and not repo.parent.is_symlink())
+        if not repo.exists():
+            check(not (self.state / ("local-" + kind)).exists() and not (self.state / "agent").exists(),
+                  "Falta migrar o recuperar el almacén de " + kind)
+            return None
+        check((repo / ".git").is_dir() and not (repo / ".git").is_symlink(), "Repositorio no válido")
+        return repo
 
     def ensure(self, kind="skill"):
-        if self.local and (kind == "memory" or not self.notes.exists()):
-            if not self.notes.exists():
-                with tempfile.TemporaryDirectory(dir=self.notes.parent) as tmp:
-                    repo = Path(tmp) / "repo"
-                    repo.mkdir(mode=0o700)
-                    run(["git", "init", "-q", "-b", "main", "--template="], repo)
-                    self.git("commit", "--allow-empty", "-qm", "OpenCode", root=repo)
-                    repo.rename(self.notes)
-                atomic(self.marker, "1")
-            if kind == "memory":
-                return
-        if not self.root:
-            check(not self.agent.exists(), "MemFS no disponible")
-            out = run(["letta", "--backend", "local", "agents", "create", "--name",
-                       "OpenCode-" + self.key, "--personality", "blank", "--model",
-                       "openai/gpt-4o-mini"], self.state)
-            agent = json.loads(out)["id"]
-            self._root = self.memory(agent)
-            atomic(self.agent, agent)
+        if self.repository(kind):
+            return
+        dest = self.notes if kind == "memory" else self.learned
+        dest.parent.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir(mode=0o700)
+            run(["git", "init", "-q", "-b", "main", "--template="], repo)
+            self.git("commit", "--allow-empty", "-qm", "OpenCode", root=repo)
+            repo.rename(dest)
+        atomic(self.state / ("local-" + kind), "1")
 
     def git(self, *args, root=None):
         return run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=OpenCode",
-                    "-c", "user.email=bridge@localhost", *args], root or self.root)
+                    "-c", "user.email=bridge@localhost", *args], root or self.notes)
 
     def file(self, kind, name):
         check(kind in ("memory", "skill"))
@@ -427,7 +397,7 @@ class Bridge:
             learned = self.docs("skill")
             return dict(hermes=bool(shutil.which("hermes") and (HERMES / "skills").is_dir()
                                     and disabled_skills() is not None),
-                        letta=bool(shutil.which("letta")), localMemory=self.local,
+                        localMemory=True,
                         initialized=bool(self.repository("memory")),
                         memory=len(self.docs("memory")), skills=len((set(skills) | set(learned)) - set(hidden)),
                         learned=len(learned), model=model_ready(), **self.cfg)
@@ -521,8 +491,9 @@ class Bridge:
             return result if offset is None else result[offset:offset+4]
         if op in ("save", "delete", "restore"):
             if op == "restore":
-                if self.local and kind == "memory":
-                    revision = load(self.notes / ".git/legacy.json", {}).get(revision, revision)
+                repo = self.repository(kind)
+                if repo:
+                    revision = load(repo / ".git/legacy.json", {}).get(revision, revision)
                 check(revision and any(line.startswith(revision+" ") and line.endswith(f" OpenCode: {kind}/{name}")
                                        for line in self.call("history", name=name)))
             elif op == "save":

@@ -30,7 +30,7 @@ def scan(b):
         if kind == "skill":
             docs = {k: v for k, v in docs.items() if k not in b.cfg["hidden"]}
         counts[kind] = len(docs)
-        # Bound the quadratic portion independently of the size of MemFS.
+        # Bound the quadratic portion independently of the size of the project store.
         keys = sorted(docs, key=lambda k: b.file(kind, k).stat().st_mtime_ns, reverse=True)[:192]
         items = {}
         for key in keys:

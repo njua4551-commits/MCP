@@ -16,8 +16,6 @@ const panels = [
   ["Hermes · Voz", "hermes", "setup", "tts"],
   ["Hermes · Terminal", "hermes", "setup", "terminal"],
   ["Hermes · Configuración completa", "hermes", "setup"],
-  ["Letta · Cuenta y modo local", "letta", "setup"],
-  ["Letta · Agentes y conversaciones", "letta", "--backend", "local", "--resume"],
 ] as const
 
 const opened = new Set<string>()
@@ -43,7 +41,7 @@ async function original(ctx: Context, index?: number) {
   )
     return
   const home = homedir()
-  const bin = join(home, app === "hermes" ? ".local/bin/hermes" : ".npm-global/bin/letta")
+  const bin = join(home, ".local/bin/hermes")
   if (!existsSync(bin)) throw new Error(`No se encontró ${app}`)
   if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY)
     throw new Error("Abre OpenCode en una sesión gráfica para usar este panel")
@@ -314,9 +312,9 @@ function Center(props: { ctx: Context; sessionID: string; revision: number; chan
                 "Habilidades",
               )}
               {row(
-                s().localMemory ? "OpenCode · recuerdos" : "Letta · recuerdos",
-                s().localMemory || s().letta ? `${s().memory}` : "No disponible",
-                s().localMemory || s().letta,
+                "OpenCode · recuerdos",
+                s().localMemory ? `${s().memory}` : "No disponible",
+                s().localMemory,
                 "Recuerdos",
               )}
               {row(
