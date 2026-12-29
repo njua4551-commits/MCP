@@ -31,14 +31,15 @@ con lanzadores que usan el perfil directamente. Dot queda independiente.
 
 Para leer HTML público HTTPS usá primero `obscura_leer({url})` sin turno.
 El coordinador ejecuta el [lector aislado](../obscura-mcp/README.md) por
-consulta. Cola independiente por orden de llegada: 1–3 lecturas según RAM
+consulta. Cola independiente por orden de llegada: 6 lecturas con al menos 4 GiB disponibles,
+2 desde 2 GiB y 1 por debajo
 (mismos umbrales que Chromium), hasta 32 en espera durante 45 s. No arranca
 Chromium ni accede a perfiles. No envíes secretos. Si se agota la cola o
 falta contenido dinámico, pedí turno Chromium para páginas públicas permitidas.
 No eludas bloqueos ni repitas en bloque consultas que ya dieron resultado.
 
 1. `browser_turn({action:"chromium"})` solo si hace falta JS, interacción o pruebas web.
-   Un Chromium sin interfaz, contexto temporal por turno. Admite 3 turnos
+   Un Chromium sin interfaz, contexto temporal por turno. Admite 4 turnos
    con 4 GiB disponibles, 2 desde 2 GiB y 1 por debajo. Se evalúa al
    admitir, sin expulsar turnos activos. No iniciar sesión ni importar cookies.
 2. Para cuentas autorizadas, incluidas redes sociales, usar

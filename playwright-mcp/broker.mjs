@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { Turns } from "./turns.mjs";
+import { Turns, capacity } from "./turns.mjs";
 
 process.umask(0o077);
 const path = process.argv[2];
@@ -63,7 +63,7 @@ const reader = {
 };
 // Separate capacity from browser contexts. Each request owns its slot,
 // including multiple requests sent concurrently from a single session.
-const readers = new Turns();
+const readers = new Turns(() => capacity(6));
 async function readPublic(args, signal) {
   if (typeof args?.url !== "string" || args.url.length > 2048 || Object.keys(args).length !== 1)
     return text("Solo se admite una URL pública HTTPS.", true);
@@ -178,7 +178,8 @@ async function handle(owner, params, signal) {
       slot.hold = action === "hold";
       turns.renew(owner, slot);
     }
-    return text({ ...turns.stats(owner), hold: !!turns.active.get(owner)?.hold });
+    return text({ ...turns.stats(owner), hold: !!turns.active.get(owner)?.hold,
+      readerLimit: readers.limit(), reading: readers.active.size, readerWaiting: readers.pending.size });
   }
   if (!available.some(t => t.name === name)) throw Error("Herramienta no disponible en modo compartido.");
   return turns.use(owner, async slot => {

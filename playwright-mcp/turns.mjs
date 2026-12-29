@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 
-export function capacity() {
-  const kb = Number(readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)/)?.[1] ?? 0);
-  return kb >= 4 * 1048576 ? 3 : kb >= 2 * 1048576 ? 2 : 1;
+export function capacity(max = 4, kb = Number(readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)/)?.[1] ?? 0)) {
+  return kb >= 4 * 1048576 ? max : kb >= 2 * 1048576 ? 2 : 1;
 }
 
 // Reserve before asynchronous setup. Keep the slot until close finishes.

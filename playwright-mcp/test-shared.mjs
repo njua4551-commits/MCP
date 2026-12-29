@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { Turns } from "./turns.mjs";
+import { Turns, capacity } from "./turns.mjs";
+
+for (const [gib, chromium, readers] of [[1,1,1], [2,2,2], [4,4,6]]) {
+  assert.equal(capacity(4, gib * 1048576), chromium);
+  assert.equal(capacity(6, gib * 1048576), readers);
+}
 
 const require = createRequire(process.env.PLAYWRIGHT_MCP_CLI ??
   join(homedir(), ".local/share/opencode/mcp-portatil/node_modules/@playwright/mcp/cli.js"));
@@ -93,16 +98,21 @@ try {
   ok(await call(b, "b", "browser_tabs", { action: "select", index: 0 }));
   assert.match(ok(await call(b, "b", "browser_evaluate", { function: "() => document.cookie" })), /login=fixture/);
   ok(await turn(b, "b", "release"));
-  const { limit } = JSON.parse(ok(await turn(a, "a", "chromium")));
-  const actors = [[a,"a"], [a,"b"], [b,"a"]].slice(0, limit);
+  const { limit, readerLimit } = JSON.parse(ok(await turn(a, "a", "chromium")));
+  assert.equal(readerLimit, capacity(6));
+  assert.equal(limit, capacity(4));
+  const actors = [[a,"a"], [a,"b"], [b,"a"], [b,"b"]].slice(0, limit);
   for (const [client, id] of actors) ok(await turn(client, id, "chromium"));
   assert((await turn(b, "full", "chromium", 0)).isError);
+  const reads = Promise.all(Array.from({length: readerLimit}, (_, i) =>
+    call(a, `parallel-${i}`, "obscura_leer", {url:"https://127.0.0.1/"})));
   await Promise.all(actors.map(async ([client, id], i) => {
     ok(await call(client, id, "browser_navigate", { url }));
     const value = ok(await call(client, id, "browser_evaluate", {
       function: `() => {localStorage.test="slot${i}"; document.cookie="test=slot${i}"; return document.title}` }));
     assert.match(value, /fixture/);
   }));
+  assert((await reads).every(r => r.isError && /Lectura rechazada/.test(r.content[0].text)));
   for (const [i, [client, id]] of actors.entries()) {
     const value = ok(await call(client, id, "browser_evaluate", {
       function: "() => localStorage.test + ' ' + document.cookie" }));
