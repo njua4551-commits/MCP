@@ -40,6 +40,29 @@ export function remember(id, directory, names) {
   renameSync(tmp, file(id))
 }
 
+export async function checkSession(event, servers, directory, getSession) {
+  const id = event.sessionID
+  if (servers.has("playwright") && valid(id) && event.effect !== "deny" &&
+      /^(playwright_browser_\w+|playwright_obscura_leer)$/.test(event.action) &&
+      !selected(id, directory).includes("playwright")) {
+    try {
+      const dirs = JSON.parse(readFileSync(join(folder, "..", "public-playwright.json"), "utf8"))
+      if (Array.isArray(dirs) && dirs.includes(directory)) {
+        const child = await getSession(id)
+        const parent = child.parentID
+        if (valid(parent) && parent !== id && child.location.directory === directory &&
+            selected(parent, directory).includes("playwright")) {
+          const root = await getSession(parent)
+          // Keep the original caller ID: Firefox is checked separately by the broker.
+          if (!root.parentID && root.location.directory === directory &&
+              selected(parent, directory).includes("playwright")) return
+        }
+      }
+    } catch { /* Missing policy or session: apply normal per-session checks. */ }
+  }
+  guard(event, servers, directory)
+}
+
 export function guard(event, servers, directory) {
   const resource = ["opencode_list_mcp_events", "opencode_read_mcp_resource", "opencode_list_mcp_resources"].includes(event.action)
   const targets = [...servers].filter(name => resource

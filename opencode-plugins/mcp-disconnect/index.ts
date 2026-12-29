@@ -1,13 +1,13 @@
 import type { Plugin } from "@opencode/plugin"
-import { guard, wanted } from "./selection.mjs"
+import { checkSession, wanted } from "./selection.mjs"
 
 export default {
   id: "local.mcp-disconnect",
   async setup(ctx) {
     const directory = ctx.location.directory
     const managed = new Set<string>()
-    await ctx.permission.hook("evaluate", event => {
-      guard(event, managed, directory)
+    await ctx.permission.hook("evaluate", async event => {
+      await checkSession(event, managed, directory, (sessionID: string) => ctx.session.get({ sessionID }))
     })
     await ctx.mcp.transform((servers) => {
       for (const [name, config] of servers.list()) {

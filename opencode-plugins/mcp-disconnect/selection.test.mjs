@@ -37,4 +37,33 @@ test("Compartir transporte sin heredar permisos", async t => {
   assert.equal(permission("ses_two"),"allow")
   remember("ses_two", "/a", [])
   assert.equal(wanted("/a","test-mcp"),false)
+  const { checkSession } = await import("./selection.mjs")
+  const dir = join(tmp, "project")
+  const { writeFileSync } = await import("node:fs")
+  const config = join(tmp, "opencode", "public-playwright.json")
+  const sessions = {
+    ses_child: { parentID: "ses_one", location: { directory: dir } },
+    ses_one: { location: { directory: dir } },
+    ses_two: { location: { directory: dir } }
+  }
+  const check = async (id = "ses_child", action = "playwright_obscura_leer", effect = "allow") => {
+    const event = { sessionID: id, action, resources: ["playwright:test"], effect }
+    await checkSession(event, new Set(["playwright", "github"]), dir, async key => sessions[key])
+    return event.effect
+  }
+  remember("ses_one", dir, ["playwright", "github"])
+  assert.equal(await check(), "deny")
+  writeFileSync(config, JSON.stringify([dir]))
+  assert.equal(await check(), "allow")
+  assert.equal(await check("ses_child", "playwright_browser_turn", "ask"), "ask")
+  assert.equal(await check("ses_child", "playwright_browser_turn", "deny"), "deny")
+  assert.equal(await check("ses_child", "github_search"), "deny")
+  assert.equal(await check("ses_child", "opencode_read_mcp_resource"), "deny")
+  assert.equal(await check("ses_two"), "deny")
+  assert.equal(await check("ses_missing"), "deny")
+  sessions.ses_child.location.directory = "/b"
+  assert.equal(await check(), "deny")
+  sessions.ses_child.location.directory = dir
+  remember("ses_one", dir, ["github"])
+  assert.equal(await check(), "deny")
 })
