@@ -60,6 +60,8 @@ try {
   const { tools } = await a.listTools();
   console.log(tools.map(t => t.name).join(" "));
   assert(tools.some(t => t.name === "browser_turn"));
+  assert(tools.some(t => t.name === "browser_buscar_social"));
+  assert((await call(a,"no-sales","browser_buscar_social",{accion:"abrir"})).isError);
   assert.equal(tools.filter(t => t.name === "obscura_leer").length, 1);
   assert((await a.callTool({name:"obscura_leer", arguments:{url}})).isError);
   assert((await call(a, "a", "obscura_leer", {url:"https://127.0.0.1/"})).isError);

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { Turns, capacity } from "./turns.mjs";
+import { socialTool, handleSocial } from "./social.mjs";
 
 process.umask(0o077);
 const path = process.argv[2];
@@ -208,13 +209,18 @@ const listener = createServer(socket => {
   const owners = new Map();
   const server = new Server(info, { capabilities: { tools: {} },
     instructions: "Prefer obscura_leer for public HTTPS reading without browser_turn. Use browser_turn for browsers: chromium for required JS, interaction, web tests or reader queue saturation, firefox only for authorized accounts. Respect access restrictions. One turn per session. Firefox requires browser_tabs list then select or new. Preserve other tabs. Hold during manual verification. Release even on failure." });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [reader, turn, ...available] }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [reader, turn, socialTool, ...available] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     const id = params._meta?.["ai.opencode/sessionID"];
     if (typeof id !== "string" || !id || id.length > 160) return text("Falta ID de sesión OpenCode.", true);
     if (params.name === reader.name) return readPublic(params.arguments, signal);
     if (!owners.has(id)) owners.set(id, Symbol());
     const owner = owners.get(id);
+    if (params.name === socialTool.name) {
+      if (turns.active.has(owner) || turns.pending.has(owner)) return text("Liberá tu turno antes.",true);
+      try { return text(await handleSocial(id,params.arguments,turns,firefoxAllowed,getFirefox,signal)); }
+      catch { return text("Búsqueda social sin verificar: revisá permiso, turno, sesión o consulta. No repetir; informar al coordinador.",true); }
+    }
     try {
       const action = params.name === turn.name ? params.arguments?.action : undefined;
       if (action !== "release" && action !== "status" &&

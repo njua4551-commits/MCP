@@ -1,5 +1,11 @@
 # playwright-mcp
 
+### Búsqueda comercial opcional
+
+`browser_buscar_social` requiere `~/.config/opencode/ventas-firefox.json` privado con `parent` (ID permitido por la política Firefox) y `directory` (ruta exacta). El padre activo usa `accion: abrir` antes de delegar y `cerrar` al terminar. Hasta tres hijos directos `investigacion` activos del mismo directorio, iniciados durante la ventana de 15 minutos, pueden pedir `accion: buscar`, `red: x|threads|instagram` y `consulta` pública breve. No concede el turno general de Firefox. Usa la cola exclusiva, una pestaña propia y una función interna fija; filtra hasta cinco enlaces de publicaciones. Un buscador puede guardar consultas en su historial. No introducir información privada. Se mantienen las restricciones del sitio y los límites del usuario.
+
+La comprobación local requiere `PLAYWRIGHT_SESSION_FILE` explícito y OpenCode V2 con `session_v2` en la ubicación estándar. No protege frente a procesos locales con acceso al mismo usuario. Pruebas: `node test-social.mjs` y `node test-shared.mjs`. Para desactivar, retirar la política comercial y dejar vencer cualquier consulta iniciada.
+
 ## OpenCode en Linux: turnos y dos navegadores
 
 Para limitar Firefox por sesión, guardá un arreglo JSON de IDs exactos en
