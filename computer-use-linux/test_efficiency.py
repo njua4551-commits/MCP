@@ -1,6 +1,9 @@
 """Regression tests without access to the visible desktop."""
 import copy
 import json
+import os
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import runpy
 import sys
@@ -14,6 +17,76 @@ compact = adapter["efficient_reply"]
 
 @unittest.skipUnless(sys.platform == "linux", "Linux only")
 class Efficiency(unittest.TestCase):
+    def test_guard_exclusion_until_late_reply(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, XDG_RUNTIME_DIR=root):
+            first, second = (adapter["GuardChannel"](None) for _ in range(2))
+            first.acquire(1)
+            first.internal["outstanding"] = object()
+            first.request = None
+            first.release_if_idle()
+            with self.assertRaises(ValueError):
+                second.acquire(2)
+            first.internal.clear()
+            first.request = 1
+            first.release_if_idle()
+            with self.assertRaises(ValueError):
+                second.acquire(2)
+            first.request = None
+            first.release_if_idle()
+            second.acquire(2)
+            second.request = None
+            second.release_if_idle()
+
+    def test_same_tree_fresh_snapshot(self):
+        def query(prior=None, scope="a", **changes):
+            args = {"window_id": 4, "if_unchanged": prior}
+            options = prepare("get_app_state", args, True)
+            self.assertNotIn("if_unchanged", args)
+            state = dict(accessibility_tree=[{"index": 1, "name": "OK"}],
+                         tree_scoped=True, snapshot_id="old")
+            state.update(changes)
+            result = {"structuredContent": state}
+            compact(result, options, True, scope)
+            return result["structuredContent"]
+        rev = query()["revision"]
+        self.assertEqual(query(rev, snapshot_id="new"),
+                         {"revision": rev, "unchanged": True, "snapshot_id": "new"})
+        for changed in (dict(scope="b"), dict(window_context={"focused": False}),
+                        dict(accessibility_tree=[{"index": 2, "name": "OK"}]),
+                        dict(accessibility_tree_partial=True), dict(accessibility_error="err")):
+            self.assertIn("accessibility_tree", query(rev, **changed))
+
+    def test_final_element(self):
+        for case in ("late", "ambiguous", "focus", "cancel", "truncated", "missing"):
+            calls = []
+            cancel = Event()
+            args = dict(guard_window_id=4, steps=[{"tool": "click"}],
+                        expect_element={"name": "Done", "role": "label"})
+            plan = prepare("run_batch", args, True)
+            def call(name, params):
+                if name == "list_windows":
+                    return {"windows": [{"window_id": 4, "focused": not (
+                        case == "focus" and "get_app_state" in calls)}]}, []
+                calls.append(name)
+                if name == "run_batch":
+                    return {"ok": True, "results": [{"ok": True}]}, []
+                if case == "cancel":
+                    cancel.set()
+                count = 2 if case == "ambiguous" else int(len(calls) > 2 or case != "late")
+                if case == "missing":
+                    count = 0
+                return dict(tree_scoped=True, snapshot_id="new", accessibility_tree_truncated=case == "truncated", accessibility_tree=[
+                    {"name": "Done", "role": "label"}] * count), []
+            reply = adapter["guarded_batch"](args, plan, call, cancel, lambda: (0, 0))
+            data = json.loads(reply["content"][0]["text"])
+            self.assertEqual(data["ok"], case == "late")
+            self.assertEqual(calls.count("run_batch"), 1)
+            self.assertLessEqual(calls.count("get_app_state"), 6)
+            self.assertEqual(data["completed_steps"], 1)
+            if data["ok"]:
+                self.assertEqual(data["snapshot_id"], "new")
+                self.assertIn("element", data["results"][0]["verified"])
+
     def test_virtual_checkpoints(self):
         args = {"steps": [{"action": "click"}, {"action": "key"}], "check_titles": ["Save", ""]}
         prepare("workspace_batch", args, False)

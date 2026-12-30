@@ -24,6 +24,11 @@ conserva sus respuestas originales.
 - En `linux-real`, `get_app_state` usa `tree_detail: "minimal"` sin imagen por
   defecto, también en `run_batch`. Pide `include_screenshot: true` o `tree_detail:
   "full"` cuando haga falta.
+  Para repetir `get_app_state` con el mismo filtro, pasa la `revision` recibida
+  como `if_unchanged`. Si devuelve `unchanged: true`, conserva el árbol anterior
+  y usa el **nuevo** `snapshot_id`. Solo compara el estado accesible devuelto,
+  no píxeles. Sin revisión en árboles parciales, sin alcance o con errores.
+  Cambiar de sesión o reiniciar el adaptador obliga a leer el estado completo.
 - `run_batch` y `workspace_batch` aceptan `verify_title` opcional. Añade una
   consulta final sin repetir acciones (reserva un paso). En el real comprueba
   inmediatamente una subcadena exacta; el virtual espera hasta 1,5 s. Verifica
@@ -41,6 +46,16 @@ conserva sus respuestas originales.
   Usa hasta 30 pasos en la misma ventana: `focused_window`, `get_app_state`,
   `click`, `press_key`, `type_text`, `set_value`, `perform_action`, `scroll` o
   `drag`. Para abrir diálogos intencionalmente termina el lote y revisa el nuevo estado.
+  Dos lotes protegidos del mismo directorio de ejecución de usuario no se
+  intercalan: el segundo falla sin actuar. Tras un timeout se espera la respuesta
+  pendiente antes de desbloquear. No cubre acciones sueltas ni lotes sin guarda.
+- Para verificar el estado final añade al lote protegido, por ejemplo,
+  `"expect_element":{"role":"label","name":"Listo"}`. Comprueba presencia
+  única y exacta en el árbol accesible de la ventana (hasta seis lecturas,
+  dos segundos para iniciar sondeos, más la latencia nativa). No repite la
+  acción. Puede coincidir un elemento preexistente. Si falla la verificación,
+  revisa `completed_steps` y el estado actual antes de decidir; no reenvíes.
+  Cada lectura reemplaza el snapshot anterior. Vuelve a consultar tras cambios.
 - En ambos escritorios `check_titles` es una lista con una subcadena por paso
   (vacía para omitir). Sustituye `verify_title`, exige detenerse en errores y
   en el real requiere `guard_window_id`. Espera hasta 1,5 s por título sin

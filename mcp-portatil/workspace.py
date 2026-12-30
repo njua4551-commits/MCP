@@ -255,11 +255,18 @@ def efficient_catalog(tools, real):
                 "description": "Instead of verify_title: one title substring per step; empty skips. Wait up to 1.5s. Real requires guard_window_id; virtual inserts wait_window steps."}
             if real:
                 tool["description"] = "Prefer guard_window_id for same-window edits on Hyprland. " + tool["description"]
+                props["expect_element"] = {"type": "object", "required": ["name", "role"],
+                    "properties": {"name": {"type": "string"}, "role": {"type": "string"}},
+                    "additionalProperties": False,
+                    "description": "With guard_window_id: verify unique final accessible name+role (exact); never replay."}
                 props["guard_window_id"] = {"type": "integer",
                     "description": "Hyprland: pin to focused window, stop on focus/new window/pointer change between steps. Prefer for same-window edits. Max 30 steps."}
             props["verify_title"] = {"type": "string", "minLength": 1,
                 "description": "Check for a window containing this title after the steps. Never retries actions."}
         elif real and name == "get_app_state":
+            tool.pop("outputSchema", None)
+            props["if_unchanged"] = {"type": "string",
+                "description": "Reuse revision for the same scoped query; identical state returns fresh snapshot_id only."}
             tool["description"] = "Read accessibility state. Defaults to minimal nodes without screenshot. Set include_screenshot=true for vision. " + tool["description"]
 
 
@@ -275,12 +282,15 @@ def prepare_request(name, args, real):
     if name == ("list_windows" if real else "workspace_list_windows"):
         return {"full": args.pop("full_detail", False), "prior": args.pop("if_unchanged", None)}
     if real and name == "get_app_state":
+        prior = args.pop("if_unchanged", None)
         state_defaults(args)
+        if not args["include_screenshot"] and not args.get("verbose") and args["tree_detail"] == "minimal":
+            return {"state_query": args, "prior": prior}
     if name == ("run_batch" if real else "workspace_batch"):
         steps = args.get("steps")
         if not isinstance(steps, list) or not steps:
             raise ValueError("Expected a nonempty batch")
-        if "check_titles" in args or "guard_window_id" in args:
+        if "check_titles" in args or "guard_window_id" in args or (real and "expect_element" in args):
             checks = args.pop("check_titles", [""] * len(steps))
             if (not isinstance(checks, list) or len(checks) != len(steps)
                     or any(not isinstance(t, str) or (t and not t.strip()) for t in checks)):
@@ -318,7 +328,7 @@ def prepare_request(name, args, real):
     return {}
 
 
-def efficient_reply(result, options, real):
+def efficient_reply(result, options, real, scope=None):
     if not options:
         return
     content = result.get("content", [])
@@ -332,7 +342,17 @@ def efficient_reply(result, options, real):
             return
     if not isinstance(data, dict) or data.get("error") or data.get("ok") is False:
         return
-    if "title" in options:
+    if "state_query" in options:
+        if (not real or not complete_tree(data) or len(content) > 1 or data.get("screenshot")
+                or any(v for k, v in data.items() if k.endswith("_error"))):
+            return
+        state = {k: v for k, v in data.items() if k != "snapshot_id"}
+        payload = [connection_scope, scope, options["state_query"], state]
+        revision = hashlib.blake2s(json.dumps(payload, sort_keys=True).encode(), digest_size=12).hexdigest()
+        if revision == options["prior"]:
+            data = {"unchanged": True, "snapshot_id": data["snapshot_id"]}
+        data["revision"] = revision
+    elif "title" in options:
         rows = data.get("results")
         if not isinstance(rows, list) or len(rows) != options["count"]:
             return
@@ -369,7 +389,18 @@ def efficient_reply(result, options, real):
                           separators=(",", ":"))}, *content[1:]]
 
 
+def complete_tree(data):
+    return (data.get("tree_scoped") is True and bool(data.get("snapshot_id")) and not data.get("window_error")
+            and isinstance(data.get("accessibility_tree"), list)
+            and not any(data.get("accessibility_" + k) for k in
+                        ("error", "tree_partial", "tree_truncated", "tree_spill")))
+
+
 def guard_plan(args, checks):
+    expected = args.pop("expect_element", None)
+    if expected is not None and (not isinstance(expected, dict) or set(expected) != {"name", "role"}
+            or not all(isinstance(v, str) and v.strip() for v in expected.values())):
+        raise ValueError("Expected nonempty accessible name and role")
     window = args.pop("guard_window_id", None)
     steps = args["steps"]
     delay = args.get("delay_ms", 0)
@@ -389,7 +420,7 @@ def guard_plan(args, checks):
             a["window_id"] = window
         if step["tool"] == "get_app_state":
             state_defaults(a)
-    return {"guard": window, "checks": checks}
+    return {"guard": window, "checks": checks, "expected": expected}
 
 
 def cursor():
@@ -460,6 +491,37 @@ def guarded_batch(args, plan, call, cancel, pointer=cursor):
                 cancel.wait(.1)
             check()
             rows[-1]["verified"] = "focus+title" if title else "focus"
+        if plan.get("expected"):
+            # Only after the last action: a fresh read invalidates previous indices.
+            deadline = monotonic() + 2
+            for attempt in range(6):
+                snapshot = None
+                check()
+                state, _ = call("get_app_state", {"window_id": window, "include_screenshot": False,
+                                                  "tree_detail": "minimal"})
+                _, current = inspect()
+                if pointer() != pos or title not in current:
+                    raise ValueError("pointer or title changed")
+                if not complete_tree(state):
+                    raise ValueError("incomplete or unscoped accessibility tree")
+                snapshot = state["snapshot_id"]
+                matches = sum(all(node.get(k) == v for k, v in plan["expected"].items())
+                              for node in state["accessibility_tree"] if isinstance(node, dict))
+                if matches > 1:
+                    raise ValueError("ambiguous final element")
+                check()
+                if matches:
+                    rows[-1]["verified"] += "+element"
+                    break
+                if monotonic() >= deadline or attempt == 5:
+                    raise ValueError("expected final element not observed")
+                cancel.wait(.25)
+                check()
+                if monotonic() >= deadline:
+                    raise ValueError("expected final element not observed")
+                inspect()
+                if pointer() != pos:
+                    raise ValueError("pointer moved")
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         failure = str(exc) if isinstance(exc, ValueError) else "guard state unavailable"
     result = {"ok": failure is None, "results": rows, "completed_steps": len(rows),
@@ -478,6 +540,35 @@ class GuardChannel:
         self.cancel = Event()
         self.internal = {}
         self.worker = self.request = None
+        self.guard_fd = None
+
+    def acquire(self, request):
+        import fcntl
+        with self.lock:
+            if self.guard_fd is not None:
+                raise ValueError("Guarded batch still active")
+            root = Path(os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+            try:
+                info = root.stat()
+                if not root.is_absolute() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise ValueError("Unsafe desktop runtime directory")
+                fd = os.open(root / "linux-real.guard", os.O_CREAT | os.O_RDWR |
+                             os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    os.close(fd)
+                    raise
+            except OSError as exc:
+                raise ValueError("Desktop busy or guard unavailable; inspect before retrying") from exc
+            self.guard_fd = fd
+            self.request = request
+
+    def release_if_idle(self):
+        with self.lock:
+            if self.guard_fd is not None and self.request is None and not self.internal:
+                os.close(self.guard_fd)
+                self.guard_fd = None
 
     def write(self, message):
         with self.lock:
@@ -507,11 +598,16 @@ class GuardChannel:
         return data, [c for c in content if c.get("type") != "text"]
 
     def start(self, request, args, options):
-        self.request = request
+        if request is None:
+            raise ValueError("Guard requires a request ID")
+        self.acquire(request)
         self.cancel.clear()
         def run():
-            result = guarded_batch(args, options, self.call, self.cancel)
-            self.request = None
+            try:
+                result = guarded_batch(args, options, self.call, self.cancel)
+            finally:
+                self.request = None
+                self.release_if_idle()
             send({"jsonrpc": "2.0", "id": request, "result": result})
         self.worker = Thread(target=run)
         self.worker.start()
@@ -524,6 +620,7 @@ def forward(child, real=False, channel=None):
             queue = channel.internal.pop(message.get("id"), None)
             if queue is not None:
                 queue.put(message)
+                channel.release_if_idle()
                 continue
         result = message.get("result")
         call = pending.pop(message.get("id"), None) if "method" not in message else None
@@ -537,7 +634,7 @@ def forward(child, real=False, channel=None):
             elif call and not result.get("isError"):
                 if not real:
                     compact_reply(result, call[:2])
-                efficient_reply(result, call[2], real)
+                efficient_reply(result, call[2], real, call[1])
         send(message)
 
 
