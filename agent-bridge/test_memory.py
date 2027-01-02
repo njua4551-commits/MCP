@@ -18,6 +18,15 @@ def migration():
         home = Path(tmp)
         assert bridge.HOME == home
         b = bridge.Bridge(home)
+        with patch.object(b, "docs", return_value={
+            "juegos": "Revisa el juego azul",
+            "archivo": "Auditoría de facturas",
+        }), patch.object(bridge, "model_ready", return_value=False):
+            assert [n["name"] for n in b.call("recall", text="(revisa auditoría)")["notes"]] == ["archivo"]
+            assert not b.call("recall", text="revisa presupuesto")["notes"]
+            assert b.call("search", text="revisa auditoria")
+            assert b.call("recall", text="auditoría de facturas")["notes"][0]["name"] == "archivo"
+            assert b.call("recall", text="revisa juego azul")["notes"][0]["name"] == "juegos"
         agent = "agent-local-" + "a" * 36
         src = migration.MEMFS / agent / "memory"
         src.mkdir(parents=True)

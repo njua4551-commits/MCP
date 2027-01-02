@@ -273,7 +273,14 @@ class Bridge:
                     if k in notes and notes[k] == notes.get(keys[0]):
                         del notes[k]
         tokens = words(query)
-        scores = {k: len(tokens & words(k + " " + v)) / max(1, len(tokens)) for k, v in notes.items()}
+        # A generic action alone is not lexical evidence of the topic.
+        # Keep the denominator and semantic scores unchanged.
+        actions = {"revisa", "revisar", "verifica", "comprueba", "continua", "mejora"}
+        topics = tokens - actions if recall else tokens
+        scores = {}
+        for k, v in notes.items():
+            hits = tokens & words(k + " " + v)
+            scores[k] = len(hits) / max(1, len(tokens)) if hits & topics else 0
         similarity = {}
         if self.cfg["semantic"] and query and model_ready():
             try:
